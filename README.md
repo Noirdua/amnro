@@ -39,7 +39,7 @@ pairs, Gauss pairings, and editable alphabet letter values.
 ## Display boards and Menu
 
 The four boards (`Board 1` through `Board 4`) are generic 99 x 99 display boards
-(`C3:CW101` plus operator column `B`) for formulas and digit experiments — they are not
+(`B3:CV101`) for formulas and digit experiments — they are not
 dedicated to specific operations.
 
 The board size is defined by `BOARD_SIZE` in `DigitBoard`. All four boards are already
@@ -47,12 +47,12 @@ formatted as 99 x 99 in this workbook. If an older copy still shows the previous
 run `ExpandGrid`: it formats the larger area and extends enabled Colors rules while
 keeping existing contents. `SetupBoards` also creates the larger boards but clears them.
 
-The leftmost square of the visible grid is operator column `B`, which looks like the digit squares. If Steps is written while a cell in `B3:B101` is selected, the sequence starts in column `C` of the same row and the operator cell is left unchanged. Selecting `C` or a later digit column starts writing in the selected cell.
+The first square of each board is column `B`, so the visible grid is `B3:CV101`. Steps writes from the selected cell, including column `B`.
 
 Writing 14 and adding 14, for 14 steps, now fits: the 14 values from 14 to 196 use
-35 cells (C3:AK3 when starting at C3), or 48 cells with gaps between the values.
+35 cells (B3:AJ3 when starting at B3), or 48 cells with gaps between the values.
 
-On `Menu`, clicking `BOARD 1`..`BOARD 4` jumps to `C3` of that board, and clicking
+On `Menu`, clicking `BOARD 1`..`BOARD 4` jumps to `B3` of that board, and clicking
 `ALPHABETS` jumps to the editable `AlphabetTable` on `Alphabets`. The Menu also shows the size and range of each board.
 
 - **Type a digit** into any square to fill it.
@@ -62,7 +62,7 @@ On `Menu`, clicking `BOARD 1`..`BOARD 4` jumps to `C3` of that board, and clicki
   (`- 1 2` reads as `-12`, `1 . 5` reads as `1.5`), or sit inside a cell. Leading zeros
   such as `02` are preserved.
 - **Bounds & overwrite protection:** Expand, Steps, and Rotate check the 99 x 99 board
-  bounds (`C3:CW101`) and ask before overwriting occupied cells. The first and last board rows and columns are included. Rotate anchors a selected
+  bounds (`B3:CV101`) and ask before overwriting occupied cells. The first and last board rows and columns are included. Rotate anchors a selected
   board range at its top-left cell, regardless of which cell in the selection is active.
 - **Delete** or **Backspace** clears the selected squares.
 
@@ -109,9 +109,9 @@ Everything is on the right-click **Arithmetic** menu (right-click any cell) and 
 | **Write sum below** | Write the sum of the selected whole numbers to free cells below the selection |
 | **Write product below** | Write the product of the selected whole numbers to free cells below the selection |
 | **Clear** | Empty the selected squares |
-| **Drop digit** | Remove every selected cell equal to a chosen digit, keeping the rest |
+| **Drop digit** | Remove every occurrence of a chosen digit from the selected number, including a joined group |
 | **Copy > Number / Sum / Gauss / Letters / All** | Copy the matching fact (Copy > Letters has no 8-value cap) |
-| **Colors** | Toggle per-digit conditional formatting on `Board 1`..`Board 4` (`C3:CW101`) |
+| **Colors** | Toggle per-digit conditional formatting on `Board 1`..`Board 4` (`B3:CV101`) |
 | **Root tint** | Colour the selection by its digital root |
 | **Letter tint** | Display each cell's letter via custom number format without overwriting digits or formulas |
 | **Letter level** | Cycle the letter tint level (1, 2, 3) |
@@ -122,7 +122,7 @@ Each digit normally sits centred in its own square, so `1` and `4` in neighbouri
 squares look like two separate digits. To show them as one number without squeezing
 them into a single box:
 
-1. Select 2 or more adjacent cells in one row on `Board 1`..`Board 4` (inside `C3:CW101`),
+1. Select 2 or more adjacent cells in one row on `Board 1`..`Board 4` (inside `B3:CV101`),
    each holding a single digit `0`-`9`.
 2. Right-click and choose **Arithmetic > Join digits** (or run the macro `JoinSelectedDigits`).
 
@@ -177,7 +177,7 @@ formulas are untouched.
 
 ### Digit colours
 
-`Colors` toggles Excel **Conditional Formatting** rules on `C3:CW101` across `Board 1`..`Board 4`
+`Colors` toggles Excel **Conditional Formatting** rules on `B3:CV101` across `Board 1`..`Board 4`
 only. Turning colors off removes the conditional formatting rules without overwriting any
 cell fill colors.
 

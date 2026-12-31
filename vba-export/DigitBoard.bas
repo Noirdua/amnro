@@ -45,8 +45,8 @@ Public Const BOARD_SIZE As Long = 99
 Public Const DIGIT_COLS As Long = BOARD_SIZE
 Public Const BOARD_ROWS As Long = BOARD_SIZE
 Private Const SPARSE_SCAN_LIMIT As Long = 100
-Public Const OP_COL As Long = 2
-Public Const FIRST_DIGIT_COL As Long = 3
+Public Const FIRST_DIGIT_COL As Long = 2
+Public Const MENU_COL As Long = 3
 Public Const FIRST_BOARD_ROW As Long = 3
 
 Private Const PAGE_R As Long = 243
@@ -99,8 +99,7 @@ Public Function BoardDescription() As String
 End Function
 
 Private Function BoardSelectionLimit() As Long
-    ' The digit board plus its operator column.
-    BoardSelectionLimit = BOARD_ROWS * (DIGIT_COLS + 1)
+    BoardSelectionLimit = BOARD_ROWS * DIGIT_COLS
 End Function
 
 Private Function ConfirmWriteBounds(ByVal ws As Worksheet, ByVal r1 As Long, ByVal c1 As Long, ByVal r2 As Long, ByVal c2 As Long, ByVal actionName As String, Optional ByVal excludeRange As Range = Nothing) As Boolean
@@ -194,7 +193,7 @@ Private Sub PaintBackdrop(ByVal ws As Worksheet)
     lastCol = BoardMaxCol() + 4
     PaintPageBlock ws.Range(ws.Cells(1, 1), ws.Cells(FIRST_BOARD_ROW - 1, lastCol))
     PaintPageBlock ws.Range(ws.Cells(BoardMaxRow() + 1, 1), ws.Cells(lastRow, lastCol))
-    PaintPageBlock ws.Range(ws.Cells(FIRST_BOARD_ROW, 1), ws.Cells(BoardMaxRow(), OP_COL - 1))
+    PaintPageBlock ws.Range(ws.Cells(FIRST_BOARD_ROW, 1), ws.Cells(BoardMaxRow(), FIRST_DIGIT_COL - 1))
     PaintPageBlock ws.Range(ws.Cells(FIRST_BOARD_ROW, BoardMaxCol() + 1), ws.Cells(BoardMaxRow(), lastCol))
 End Sub
 
@@ -211,18 +210,18 @@ End Sub
 Private Sub ExtendTitle(ByVal ws As Worksheet)
     Dim titleText As String
 
-    titleText = CStr(ws.cells(1, OP_COL).value)
+    titleText = CStr(ws.cells(1, FIRST_DIGIT_COL).value)
     If ws.Range("B1").MergeCells Then
         ws.Range("B1").MergeArea.UnMerge
     End If
-    ws.Range(ws.cells(1, OP_COL), ws.cells(1, UnitsCol())).Merge
-    ws.cells(1, OP_COL).value = titleText
+    ws.Range(ws.cells(1, FIRST_DIGIT_COL), ws.cells(1, UnitsCol())).Merge
+    ws.cells(1, FIRST_DIGIT_COL).value = titleText
 End Sub
 
 Private Sub PaintMissingSquares(ByVal ws As Worksheet)
     Dim grid As Range
 
-    Set grid = ws.Range(ws.Cells(FIRST_BOARD_ROW, OP_COL), ws.Cells(BoardMaxRow(), BoardMaxCol()))
+    Set grid = ws.Range(ws.Cells(FIRST_BOARD_ROW, FIRST_DIGIT_COL), ws.Cells(BoardMaxRow(), BoardMaxCol()))
     StyleBlankCells grid, False
 End Sub
 
@@ -377,22 +376,6 @@ Public Sub PlaceNumber(ByVal sheetName As String, ByVal gridRow As Long, ByVal n
         edgeColor = RGB(36, 52, 71)
     End If
     PlaceToken ws, SheetRow(gridRow), UnitsCol() - Len(numberText) + 1, numberText, fillColor, RGB(INK_R, INK_G, INK_B), edgeColor
-End Sub
-
-Public Sub PlaceOperator(ByVal sheetName As String, ByVal gridRow As Long, ByVal symbol As String)
-    Dim ws As Worksheet
-
-    Set ws = FindSheet(ThisWorkbook, sheetName)
-    If ws Is Nothing Then
-        Exit Sub
-    End If
-    If gridRow < 1 Or gridRow > BOARD_ROWS Then
-        Exit Sub
-    End If
-    If Len(symbol) <> 1 Then
-        Exit Sub
-    End If
-    PlaceToken ws, SheetRow(gridRow), OP_COL, symbol, RGB(255, 236, 214), RGB(INK_R, INK_G, INK_B), RGB(184, 122, 46)
 End Sub
 
 Public Sub ClearBoard(ByVal sheetName As String)
@@ -1831,14 +1814,6 @@ Public Function PrepareStepWrite(ByVal kind As String, ByVal numberText As Strin
         PrepareStepWrite = "Select a starting cell"
         Exit Function
     End If
-    ' The leftmost square of the visible grid is the operator column B.
-    ' It looks identical to the digit squares, so begin these steps in C
-    ' and leave any operator in B unchanged.
-    If IsBoardSheet(ws) Then
-        If startCol = OP_COL And startRow >= FIRST_BOARD_ROW And startRow <= BoardMaxRow() Then
-            startCol = FIRST_DIGIT_COL
-        End If
-    End If
     PadTexts texts, textCount, wantPad
     PrepareStepWrite = ""
 End Function
@@ -2525,44 +2500,179 @@ Public Sub ShowDropForm()
     DropPopup.Show vbModeless
 End Sub
 
-Public Sub DropDigit(ByVal digitText As String)
-    Dim cell As Range
-    Dim scan As Range
-    Dim keep As Range
-    Dim textValue As String
-    Dim removed As Long
+' Remove every occurrence of one digit from each selected number, including a
+' joined group when only one of its cells is selected. Remaining characters stay
+' left-aligned in the original span, and a multi-digit result stays joined.
+Public Function DropDigitFromText(ByVal textValue As String, ByVal digitText As String) As String
+    Dim i As Long
+    Dim ch As String
+    Dim result As String
+    Dim digitsLeft As Long
 
-    If TypeName(Selection) <> "Range" Then
-        Exit Sub
+    For i = 1 To Len(textValue)
+        ch = Mid$(textValue, i, 1)
+        If ch <> digitText Then result = result & ch
+        If IsDigitChar(ch) And ch <> digitText Then digitsLeft = digitsLeft + 1
+    Next i
+    If digitsLeft = 0 Then
+        DropDigitFromText = ""
+    Else
+        DropDigitFromText = result
     End If
-    If Not ActionSelectionAllowed(Selection, 2000) Then
-        Exit Sub
-    End If
-    Set scan = PopulatedCells(Selection)
-    If Not scan Is Nothing Then
-    For Each cell In scan.Cells
-        If SkipMergeDuplicate(cell) Then
-            GoTo NextCell
+End Function
+
+Public Sub DropDigit(ByVal digitText As String)
+    Dim ws As Worksheet
+    Dim target As Range
+    Dim scan As Range
+    Dim cells() As Range
+    Dim cellCount As Long
+    Dim i As Long
+    Dim runStart As Long
+    Dim eventsWere As Boolean
+    Dim screenWere As Boolean
+    Dim resultRange As Range
+
+    If Len(digitText) <> 1 Or Not IsDigitChar(digitText) Then Exit Sub
+    If TypeName(Selection) <> "Range" Then Exit Sub
+    If Not ActionSelectionAllowed(Selection, 2000) Then Exit Sub
+    Set target = Selection
+    Set ws = target.Worksheet
+    RestoreTint
+    PruneJoinGroups
+    Set scan = PopulatedCells(target)
+    If scan Is Nothing Then Exit Sub
+    Set scan = ExpandJoinedRange(scan, True)
+    OrderedCells scan, cells, cellCount
+    If cellCount < 1 Then Exit Sub
+
+    eventsWere = Application.EnableEvents
+    screenWere = Application.ScreenUpdating
+    On Error GoTo Cleanup
+    Application.EnableEvents = False
+    Application.ScreenUpdating = False
+
+    runStart = 1
+    For i = 2 To cellCount
+        If Not DropRunContinues(cells(i - 1), cells(i)) Then
+            DropOneRun ws, cells, runStart, i - 1, digitText, resultRange
+            runStart = i
         End If
-        textValue = CellDigits(cell)
-        If textValue = digitText Then
-            removed = removed + 1
-        ElseIf Len(textValue) > 0 Then
-            If keep Is Nothing Then
-                Set keep = cell
+    Next i
+    DropOneRun ws, cells, runStart, cellCount, digitText, resultRange
+    PruneJoinGroups
+
+    Application.ScreenUpdating = screenWere
+    Application.EnableEvents = eventsWere
+    If Not resultRange Is Nothing Then
+        resultRange.Select
+        ShowSelectionRoot ws, resultRange
+    Else
+        ShowSelectionRoot ws, target
+    End If
+    ReturnFocusToSheet
+    Exit Sub
+Cleanup:
+    Application.EnableEvents = eventsWere
+    Application.ScreenUpdating = screenWere
+End Sub
+
+Private Function DropCellKind(ByVal cell As Range) As String
+    Dim t As String
+
+    If SkipMergeDuplicate(cell) Then Exit Function
+    t = Trim$(CellDigits(cell))
+    If Len(t) = 0 Then Exit Function
+    If Len(t) = 1 And (IsDigitChar(t) Or t = "+" Or t = "-" Or t = ".") Then
+        DropCellKind = "part"
+    ElseIf AmnroModel.IsSignedNumberString(t) Then
+        DropCellKind = "whole"
+    End If
+End Function
+
+Private Function DropRunContinues(ByVal previousCell As Range, ByVal cell As Range) As Boolean
+    If DropCellKind(previousCell) <> "part" Then Exit Function
+    If DropCellKind(cell) <> "part" Then Exit Function
+    If cell.Row <> previousCell.Row Then Exit Function
+    If cell.Column <> previousCell.Column + 1 Then Exit Function
+    If CellDigits(cell) = "+" Or CellDigits(cell) = "-" Then Exit Function
+    If CellDigits(cell) = "." And InStr(DropCellKind(previousCell), ".") > 0 Then Exit Function
+    DropRunContinues = True
+End Function
+
+Private Sub DropOneRun(ByVal ws As Worksheet, ByRef cells() As Range, ByVal firstIndex As Long, ByVal lastIndex As Long, ByVal digitText As String, ByRef resultRange As Range)
+    Dim i As Long
+    Dim textValue As String
+    Dim result As String
+    Dim startCol As Long
+    Dim span As Long
+    Dim piece As String
+    Dim outCount As Long
+    Dim cell As Range
+
+    If DropCellKind(cells(firstIndex)) = "" Then Exit Sub
+    For i = firstIndex To lastIndex
+        textValue = textValue & Trim$(CellDigits(cells(i)))
+    Next i
+    result = DropDigitFromText(textValue, digitText)
+    If result = textValue Then
+        If resultRange Is Nothing Then
+            Set resultRange = ws.Range(cells(firstIndex), cells(lastIndex))
+        Else
+            Set resultRange = Union(resultRange, ws.Range(cells(firstIndex), cells(lastIndex)))
+        End If
+        Exit Sub
+    End If
+
+    startCol = cells(firstIndex).Column
+    span = cells(lastIndex).Column - startCol + 1
+    If firstIndex = lastIndex And Len(Trim$(CellDigits(cells(firstIndex)))) > 1 Then
+        Set cell = cells(firstIndex)
+        If Len(result) = 0 Then
+            StyleEmptySquare cell
+        Else
+            cell.NumberFormat = "@"
+            cell.Value = result
+        End If
+        RegisterWrittenNumber ws, cell.Row, cell.Column, ""
+    Else
+        For i = 1 To span
+            Set cell = ws.Cells(cells(firstIndex).Row, startCol + i - 1)
+            If i <= Len(result) Then
+                piece = Mid$(result, i, 1)
+                cell.NumberFormat = "@"
+                cell.Value = piece
+                cell.Font.Name = "Calibri"
+                cell.Font.Size = DIGIT_FONT
+                cell.Font.Bold = False
+                cell.HorizontalAlignment = xlCenter
+                cell.VerticalAlignment = xlCenter
+                cell.ShrinkToFit = False
+                outCount = outCount + 1
             Else
-                Set keep = Union(keep, cell)
+                StyleEmptySquare cell
+            End If
+        Next i
+        RegisterWrittenNumber ws, cells(firstIndex).Row, startCol, result
+    End If
+
+    If Len(result) > 0 Then
+        If firstIndex = lastIndex And Len(Trim$(textValue)) > 1 Then
+            Set cell = cells(firstIndex)
+            If resultRange Is Nothing Then
+                Set resultRange = cell
+            Else
+                Set resultRange = Union(resultRange, cell)
+            End If
+        Else
+            Set cell = ws.Range(ws.Cells(cells(firstIndex).Row, startCol), ws.Cells(cells(firstIndex).Row, startCol + Len(result) - 1))
+            If resultRange Is Nothing Then
+                Set resultRange = cell
+            Else
+                Set resultRange = Union(resultRange, cell)
             End If
         End If
-NextCell:
-    Next cell
     End If
-    If keep Is Nothing Then
-        SetStatusText "Every selected cell is " & digitText
-        Exit Sub
-    End If
-    keep.Select
-    ShowSelectionRoot keep.Worksheet, keep
 End Sub
 
 Public Sub InstallCellMenu()
@@ -3510,7 +3620,7 @@ Private Sub ApplyBoardDigitCF(ByVal ws As Worksheet, ByVal useColor As Boolean)
     If Not useColor Then Exit Sub
     For digit = 0 To 9
         DigitScheme digit, backColor, textColor
-        fml = "=OR(C3=" & CStr(digit) & ",C3=" & Chr$(34) & CStr(digit) & Chr$(34) & ")"
+        fml = "=OR(B3=" & CStr(digit) & ",B3=" & Chr$(34) & CStr(digit) & Chr$(34) & ")"
         Set fc = grid.FormatConditions.Add(Type:=xlExpression, Formula1:=fml)
         fc.Interior.Color = backColor
         fc.Font.Color = textColor
@@ -3621,18 +3731,18 @@ Private Sub SetupMenu(ByVal ws As Worksheet, ByVal widthChars As Double)
     SizeTokenRow ws, 12
     ws.Rows(13).RowHeight = 14
     PaintPage ws
-    PlaceToken ws, 2, FIRST_DIGIT_COL, "AMNRO", RGB(47, 62, 70), RGB(255, 255, 255), RGB(47, 62, 70)
-    PlaceToken ws, 4, FIRST_DIGIT_COL, "BOARD 1", RGB(226, 240, 226), RGB(INK_R, INK_G, INK_B), RGB(46, 107, 62)
-    AddMenuLink ws, 4, FIRST_DIGIT_COL, 7, "'Board 1'!" & BoardStartAddress()
-    PlaceToken ws, 6, FIRST_DIGIT_COL, "BOARD 2", RGB(252, 232, 224), RGB(INK_R, INK_G, INK_B), RGB(176, 78, 48)
-    AddMenuLink ws, 6, FIRST_DIGIT_COL, 7, "'Board 2'!" & BoardStartAddress()
-    PlaceToken ws, 8, FIRST_DIGIT_COL, "BOARD 3", RGB(226, 236, 248), RGB(INK_R, INK_G, INK_B), RGB(47, 95, 152)
-    AddMenuLink ws, 8, FIRST_DIGIT_COL, 7, "'Board 3'!" & BoardStartAddress()
-    PlaceToken ws, 10, FIRST_DIGIT_COL, "BOARD 4", RGB(240, 232, 246), RGB(INK_R, INK_G, INK_B), RGB(122, 82, 150)
-    AddMenuLink ws, 10, FIRST_DIGIT_COL, 7, "'Board 4'!" & BoardStartAddress()
-    PlaceToken ws, 12, FIRST_DIGIT_COL, "ALPHABETS", RGB(255, 248, 230), RGB(INK_R, INK_G, INK_B), RGB(36, 52, 71)
-    AddMenuLink ws, 12, FIRST_DIGIT_COL, 9, "'Alphabets'!A1"
-    With ws.Cells(14, FIRST_DIGIT_COL)
+    PlaceToken ws, 2, MENU_COL, "AMNRO", RGB(47, 62, 70), RGB(255, 255, 255), RGB(47, 62, 70)
+    PlaceToken ws, 4, MENU_COL, "BOARD 1", RGB(226, 240, 226), RGB(INK_R, INK_G, INK_B), RGB(46, 107, 62)
+    AddMenuLink ws, 4, MENU_COL, 7, "'Board 1'!" & BoardStartAddress()
+    PlaceToken ws, 6, MENU_COL, "BOARD 2", RGB(252, 232, 224), RGB(INK_R, INK_G, INK_B), RGB(176, 78, 48)
+    AddMenuLink ws, 6, MENU_COL, 7, "'Board 2'!" & BoardStartAddress()
+    PlaceToken ws, 8, MENU_COL, "BOARD 3", RGB(226, 236, 248), RGB(INK_R, INK_G, INK_B), RGB(47, 95, 152)
+    AddMenuLink ws, 8, MENU_COL, 7, "'Board 3'!" & BoardStartAddress()
+    PlaceToken ws, 10, MENU_COL, "BOARD 4", RGB(240, 232, 246), RGB(INK_R, INK_G, INK_B), RGB(122, 82, 150)
+    AddMenuLink ws, 10, MENU_COL, 7, "'Board 4'!" & BoardStartAddress()
+    PlaceToken ws, 12, MENU_COL, "ALPHABETS", RGB(255, 248, 230), RGB(INK_R, INK_G, INK_B), RGB(36, 52, 71)
+    AddMenuLink ws, 12, MENU_COL, 9, "'Alphabets'!A1"
+    With ws.Cells(14, MENU_COL)
         .Value = "Each board: " & BoardDescription()
         .Font.Name = "Calibri"
         .Font.Size = 16
@@ -3650,9 +3760,9 @@ Private Sub SetupProblemSheet(ByVal ws As Worksheet, ByVal titleText As String, 
     ApplyColumnSizes ws, widthChars
     ApplyBoardRows ws
     PaintPage ws
-    Set titleRange = ws.Range(ws.cells(1, OP_COL), ws.cells(1, UnitsCol()))
+    Set titleRange = ws.Range(ws.cells(1, FIRST_DIGIT_COL), ws.cells(1, UnitsCol()))
     titleRange.Merge
-    With ws.cells(1, OP_COL)
+    With ws.cells(1, FIRST_DIGIT_COL)
         .value = titleText
         .Font.Name = "Calibri"
         .Font.Size = DIGIT_FONT
@@ -3697,7 +3807,7 @@ End Function
 
 Private Function CanvasLastCol(ByVal ws As Worksheet) As Long
     If StrComp(ws.Name, "Menu", vbTextCompare) = 0 Then
-        CanvasLastCol = FIRST_DIGIT_COL + 30 - 1
+        CanvasLastCol = MENU_COL + 30 - 1
     Else
         CanvasLastCol = BoardMaxCol()
     End If
@@ -3708,7 +3818,7 @@ Private Sub ApplyColumnSizes(ByVal ws As Worksheet, ByVal widthChars As Double)
 
     lastCol = CanvasLastCol(ws)
     ws.Columns(1).ColumnWidth = 3
-    ws.Range(ws.Columns(OP_COL), ws.Columns(lastCol)).ColumnWidth = widthChars
+    ws.Range(ws.Columns(FIRST_DIGIT_COL), ws.Columns(lastCol)).ColumnWidth = widthChars
     ws.Range(ws.Columns(lastCol + 1), ws.Columns(lastCol + 4)).ColumnWidth = 3
 End Sub
 
@@ -3729,7 +3839,7 @@ End Sub
 
 Private Sub PaintEmptyGrid(ByVal ws As Worksheet)
     If ws Is Nothing Then Exit Sub
-    StyleEmptySquare ws.Range(ws.Cells(FIRST_BOARD_ROW, OP_COL), ws.Cells(BoardMaxRow(), BoardMaxCol()))
+    StyleEmptySquare ws.Range(ws.Cells(FIRST_BOARD_ROW, FIRST_DIGIT_COL), ws.Cells(BoardMaxRow(), BoardMaxCol()))
 End Sub
 
 Private Sub ResetDigitRow(ByVal ws As Worksheet, ByVal sheetRow As Long)
@@ -4847,8 +4957,8 @@ Public Function FreeResultPosition(ByVal ws As Worksheet, ByVal r As Long, ByVal
     Dim cell As Range
 
     If width < 1 Or c < FIRST_DIGIT_COL Or c + width - 1 > BoardMaxCol() Then Exit Function
-    ' Only board digits can run into the result; the operator column and the
-    ' margin to the right of the board do not block its first or last column.
+    ' Only board digits can run into the result; the margin beside the board
+    ' does not block its first or last column.
     For i = c - 1 To c + width
         If i >= FIRST_DIGIT_COL And i <= BoardMaxCol() Then
             Set cell = ws.Cells(r, i)

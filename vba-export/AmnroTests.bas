@@ -396,27 +396,30 @@ Public Sub Test_Board_99By99()
 
     AssertEq DigitBoard.DIGIT_COLS, 99, "board columns"
     AssertEq DigitBoard.BOARD_ROWS, 99, "board rows"
-    AssertEq DigitBoard.BoardAddress(), "C3:CW101", "board address"
-    AssertEq DigitBoard.BoardDescription(), "99x99 board (C3:CW101)", "board description"
-    AssertEq DigitBoard.BoardStartAddress(), "C3", "board start"
+    AssertEq DigitBoard.BoardAddress(), "B3:CV101", "board address"
+    AssertEq DigitBoard.BoardDescription(), "99x99 board (B3:CV101)", "board description"
+    AssertEq DigitBoard.BoardStartAddress(), "B3", "board start"
 
     AssertTrue DigitBoard.BoardContains(firstRow, firstCol, lastRow, lastCol), "whole board is inside"
-    AssertTrue DigitBoard.BoardContains(101, 101, 101, 101), "CW101 is inside"
+    AssertTrue DigitBoard.BoardContains(101, 100, 101, 100), "CV101 is inside"
+    AssertTrue Not DigitBoard.BoardContains(101, 101, 101, 101), "CW101 is outside"
     AssertTrue Not DigitBoard.BoardContains(2, 3, 2, 3), "row above board"
-    AssertTrue Not DigitBoard.BoardContains(3, 2, 3, 4), "operator column is outside digits"
+    AssertTrue DigitBoard.BoardContains(3, 2, 3, 4), "column B is the first board column"
+    AssertTrue Not DigitBoard.BoardContains(3, 1, 3, 2), "column A is outside the board"
     AssertTrue Not DigitBoard.BoardContains(102, 3, 102, 3), "row below board"
-    AssertTrue Not DigitBoard.BoardContains(101, 100, 101, 102), "past right edge"
+    AssertTrue Not DigitBoard.BoardContains(101, 99, 101, 101), "past right edge"
 
     For i = 1 To 4
         Set ws = ThisWorkbook.Worksheets("Board " & CStr(i))
         Set board = DigitBoard.BoardRange(ws)
-        AssertEq board.Address(False, False), "C3:CW101", ws.Name & " range"
+        AssertEq board.Address(False, False), "B3:CV101", ws.Name & " range"
         AssertEq board.Rows.Count, 99, ws.Name & " rows"
         AssertEq board.Columns.Count, 99, ws.Name & " columns"
-        AssertEq ws.Range("B1").MergeArea.Address(False, False), "B1:CW1", ws.Name & " title"
-        AssertEq ws.Range("CW101").NumberFormat, "@", ws.Name & " last cell text format"
-        AssertEq ws.Range("B101").Borders(xlEdgeLeft).LineStyle, xlContinuous, ws.Name & " operator border"
-        AssertTrue Abs(ws.Columns("CW").ColumnWidth - ws.Columns("C").ColumnWidth) < 0.01, ws.Name & " column width"
+        AssertEq ws.Range("B1").MergeArea.Address(False, False), "B1:CV1", ws.Name & " title"
+        AssertEq ws.Range("CV101").NumberFormat, "@", ws.Name & " last cell text format"
+        AssertEq ws.Range("B101").Borders(xlEdgeLeft).LineStyle, xlContinuous, ws.Name & " first column border"
+        AssertTrue Abs(ws.Columns("CV").ColumnWidth - ws.Columns("B").ColumnWidth) < 0.01, ws.Name & " column width"
+        AssertTrue ws.Columns("CW").ColumnWidth < 5, ws.Name & " right margin"
         AssertTrue Abs(ws.Rows(101).RowHeight - 67.5) < 0.01, ws.Name & " row height"
     Next i
 
@@ -426,7 +429,7 @@ Public Sub Test_Board_99By99()
     AssertEq width, 35, "14 added repeatedly uses 35 cells"
     AssertTrue width > 30, "example exceeded the old board"
     AssertTrue DigitBoard.BoardContains(firstRow, firstCol, firstRow, firstCol + width - 1), "example fits across"
-    AssertEq ws.Cells(firstRow, firstCol + width - 1).Address(False, False), "AK3", "example end cell"
+    AssertEq ws.Cells(firstRow, firstCol + width - 1).Address(False, False), "AJ3", "example end cell"
     width = TestStepWidth(preview, True)
     AssertEq width, 48, "example with gaps"
     AssertTrue DigitBoard.BoardContains(lastRow, firstCol, lastRow, firstCol + width - 1), "example with gaps fits last row"
@@ -485,16 +488,16 @@ Public Sub Test_Board_FirstAndLastEdges()
             wantGap = (gapIndex = 1)
             width = TestStepWidth(preview, wantGap)
 
-            AssertTrue TestStepsFit(firstRow, firstCol, preview, wantGap, False, False, endRow, endCol), kind & " starts at C3"
+            AssertTrue TestStepsFit(firstRow, firstCol, preview, wantGap, False, False, endRow, endCol), kind & " starts at B3"
             AssertEq endRow, firstRow, kind & " first row unchanged"
             AssertEq endCol, firstCol + width - 1, kind & " exact horizontal end"
 
             AssertTrue TestStepsFit(firstRow, lastCol - width + 1, preview, wantGap, False, False, endRow, endCol), kind & " reaches last column"
-            AssertEq endCol, lastCol, kind & " ends in CW"
-            AssertTrue Not TestStepsFit(firstRow, lastCol - width + 2, preview, wantGap, False, False, endRow, endCol), kind & " rejects past CW"
-            AssertTrue Not TestStepsFit(firstRow, firstCol - 1, preview, wantGap, False, False, endRow, endCol), kind & " rejects operator column"
+            AssertEq endCol, lastCol, kind & " ends in CV"
+            AssertTrue Not TestStepsFit(firstRow, lastCol - width + 2, preview, wantGap, False, False, endRow, endCol), kind & " rejects past CV"
+            AssertTrue Not TestStepsFit(firstRow, firstCol - 1, preview, wantGap, False, False, endRow, endCol), kind & " rejects column A"
 
-            AssertTrue TestStepsFit(firstRow, firstCol, preview, wantGap, True, False, endRow, endCol), kind & " down from C3"
+            AssertTrue TestStepsFit(firstRow, firstCol, preview, wantGap, True, False, endRow, endCol), kind & " down from B3"
             AssertEq endRow, firstRow + 13 + 13 * gapIndex, kind & " downward rows"
             AssertTrue TestStepsFit(lastRow - (13 + 13 * gapIndex), firstCol, preview, wantGap, True, False, endRow, endCol), kind & " reaches last row"
             AssertEq endRow, lastRow, kind & " ends in row 101"
@@ -511,7 +514,7 @@ Public Sub Test_Board_FirstAndLastEdges()
     ' Expand, Rotate and PlaceNumber edge coordinates.
     AssertTrue DigitBoard.BoardContains(firstRow, firstCol, firstRow, firstCol + 99 - 1), "expand full first row"
     AssertTrue DigitBoard.BoardContains(firstRow, firstCol, lastRow, firstCol), "rotate full first row into first column"
-    AssertTrue Not DigitBoard.BoardContains(firstRow, firstCol - 1, firstRow, firstCol), "rotate into operator column is rejected"
+    AssertTrue Not DigitBoard.BoardContains(firstRow, firstCol - 1, firstRow, firstCol), "rotate into column A is rejected"
     AssertTrue DigitBoard.BoardContains(lastRow, lastCol - 99 + 1, lastRow, lastCol), "PlaceNumber fills last row"
     AssertTrue DigitBoard.BoardContains(firstRow + DigitBoard.BOARD_ROWS - 1, firstCol, lastRow, firstCol), "PlaceNumber first column"
 
@@ -523,11 +526,11 @@ Public Sub Test_Board_FirstAndLastEdges()
     Set ws = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
     ws.Cells(firstRow, firstCol - 1).Value = "+"
     ws.Cells(firstRow, lastCol + 1).Value = "x"
-    AssertTrue DigitBoard.FreeResultPosition(ws, firstRow, firstCol, 2), "operator in B does not block C"
-    AssertTrue DigitBoard.FreeResultPosition(ws, firstRow, lastCol - 1, 2), "margin does not block CW"
+    AssertTrue DigitBoard.FreeResultPosition(ws, firstRow, firstCol, 2), "margin in A does not block B"
+    AssertTrue DigitBoard.FreeResultPosition(ws, firstRow, lastCol - 1, 2), "margin does not block CV"
     AssertTrue DigitBoard.FreeResultPosition(ws, firstRow, firstCol, 99), "full-width result fits"
     AssertTrue DigitBoard.FreeResultPosition(ws, lastRow, firstCol, 2), "result can use last row"
-    AssertTrue Not DigitBoard.FreeResultPosition(ws, firstRow, firstCol - 1, 2), "result cannot use operator column"
+    AssertTrue Not DigitBoard.FreeResultPosition(ws, firstRow, firstCol - 1, 2), "result cannot use column A"
     AssertTrue Not DigitBoard.FreeResultPosition(ws, firstRow, lastCol, 2), "result cannot pass last column"
     ws.Cells(firstRow, firstCol + 2).Value = "5"
     AssertTrue Not DigitBoard.FreeResultPosition(ws, firstRow, firstCol, 2), "adjacent board digit still separates results"
@@ -596,7 +599,6 @@ Public Sub Test_StepsForm_StartColumnsPadAndGap()
                     AssertEq message, "", label & " input"
                     AssertEq targetWs.Name, ws.Name, label & " sheet"
                     expectedCol = c
-                    If c = DigitBoard.OP_COL Then expectedCol = DigitBoard.FIRST_DIGIT_COL
                     AssertEq startRow, r, label & " row"
                     AssertEq startCol, expectedCol, label & " start column"
                     AssertEq textCount, 30, label & " term count"
@@ -634,17 +636,17 @@ Public Sub Test_StepsForm_StartColumnsPadAndGap()
         Next c
     Next r
 
-    ' Downward steps from B also begin at C.
+    ' Downward steps from B begin at B.
     ws.Range("B4").Select
     message = DigitBoard.PrepareStepWrite("times", "14", "", "30", True, _
                                           targetWs, startRow, startCol, texts, textCount)
     AssertEq message, "", "downward input"
-    AssertEq startCol, DigitBoard.FIRST_DIGIT_COL, "downward B maps to C"
+    AssertEq startCol, DigitBoard.FIRST_DIGIT_COL, "downward B stays B"
     DigitBoard.StepWriteBounds startRow, startCol, texts, textCount, False, True, False, endRow, endCol
     AssertEq endRow, 33, "downward end row"
     AssertTrue DigitBoard.BoardContains(startRow, startCol, endRow, endCol), "downward steps fit"
 
-    ' Only operator cells within board rows are redirected.
+    ' Column A stays outside the board.
     ws.Range("A4").Select
     message = DigitBoard.PrepareStepWrite("add", "14", "14", "30", True, _
                                           targetWs, startRow, startCol, texts, textCount)
@@ -656,10 +658,10 @@ Public Sub Test_StepsForm_StartColumnsPadAndGap()
     message = DigitBoard.PrepareStepWrite("add", "14", "14", "30", True, _
                                           targetWs, startRow, startCol, texts, textCount)
     DigitBoard.StepWriteBounds startRow, startCol, texts, textCount, False, False, False, endRow, endCol
-    AssertEq startCol, DigitBoard.OP_COL, "B below board is not redirected"
+    AssertEq startCol, DigitBoard.FIRST_DIGIT_COL, "B below board stays B"
     AssertTrue Not DigitBoard.BoardContains(startRow, startCol, endRow, endCol), "B below board is rejected"
 
-    ' Redirecting B must not bypass the right edge.
+    ' The right margin is not a board start.
     ws.Range("CW4").Select
     message = DigitBoard.PrepareStepWrite("add", "14", "14", "30", True, _
                                           targetWs, startRow, startCol, texts, textCount)
@@ -669,6 +671,72 @@ Public Sub Test_StepsForm_StartColumnsPadAndGap()
 
     AssertEq DigitBoard.StepFormula("add", "14", "14", "30", False, True, False, False), _
              "=AddSteps(14,14,30,FALSE,TRUE,FALSE,FALSE)", "reported form settings"
+Cleanup:
+    errNumber = Err.Number
+    errText = Err.Description
+    On Error Resume Next
+    If Not previousSheet Is Nothing Then
+        previousSheet.Activate
+        If Not previousSelection Is Nothing Then previousSelection.Select
+    End If
+    Application.EnableEvents = eventsWere
+    On Error GoTo 0
+    If errNumber <> 0 Then Err.Raise errNumber, "AmnroTests", errText
+End Sub
+
+' @xlide-test
+Public Sub Test_DropDigit_RemovesOccurrences()
+    Dim ws As Worksheet
+    Dim previousSheet As Object
+    Dim previousSelection As Object
+    Dim eventsWere As Boolean
+    Dim errNumber As Long
+    Dim errText As String
+
+    AssertEq DigitBoard.DropDigitFromText("1424", "4"), "12", "drop every 4"
+    AssertEq DigitBoard.DropDigitFromText("1424", "1"), "424", "drop first digit"
+    AssertEq DigitBoard.DropDigitFromText("1424", "9"), "1424", "absent digit stays"
+    AssertEq DigitBoard.DropDigitFromText("444", "4"), "", "all digits dropped"
+    AssertEq DigitBoard.DropDigitFromText("-14", "1"), "-4", "sign stays"
+    AssertEq DigitBoard.DropDigitFromText("1.4", "1"), ".4", "decimal stays"
+    AssertEq DigitBoard.DropDigitFromText("014", "0"), "14", "leading zero can be dropped"
+    AssertEq DigitBoard.DropDigitFromText("404", "0"), "44", "interior zero"
+
+    Set previousSheet = ActiveSheet
+    Set previousSelection = Selection
+    eventsWere = Application.EnableEvents
+    On Error GoTo Cleanup
+    Application.EnableEvents = False
+    Set ws = ThisWorkbook.Worksheets("Board 4")
+    ws.Activate
+
+    ws.Range("B6:E6").ClearContents
+    ws.Range("B6").Value = "1"
+    ws.Range("C6").Value = "4"
+    ws.Range("D6").Value = "2"
+    ws.Range("E6").Value = "4"
+    ws.Range("B6:E6").Select
+    DigitBoard.JoinSelectedDigits
+    ws.Range("C6").Select
+    DigitBoard.DropDigit "4"
+    AssertEq CStr(ws.Range("B6").Value), "1", "joined drop keeps 1"
+    AssertEq CStr(ws.Range("C6").Value), "2", "joined drop keeps 2"
+    AssertEq Len(Trim$(CStr(ws.Range("D6").Value))), 0, "joined drop clears vacated cell"
+    AssertEq Len(Trim$(CStr(ws.Range("E6").Value))), 0, "joined drop clears last cell"
+
+    ws.Range("B8").Value = "1424"
+    ws.Range("B8").Select
+    DigitBoard.DropDigit "4"
+    AssertEq CStr(ws.Range("B8").Value), "12", "single cell drop"
+
+    ws.Range("B10").Value = "7"
+    ws.Range("B10").Select
+    DigitBoard.DropDigit "7"
+    AssertEq Len(Trim$(CStr(ws.Range("B10").Value))), 0, "last digit clears the cell"
+
+    ws.Range("B6:E6").ClearContents
+    ws.Range("B8").ClearContents
+    ws.Range("B10").ClearContents
 Cleanup:
     errNumber = Err.Number
     errText = Err.Description
@@ -697,5 +765,6 @@ Public Sub RunAllAmnroTests()
     Test_Board_99By99
     Test_Board_FirstAndLastEdges
     Test_StepsForm_StartColumnsPadAndGap
+    Test_DropDigit_RemovesOccurrences
     MsgBox "All AmnroTests passed.", vbInformation, "AmnroTests"
 End Sub

@@ -245,7 +245,7 @@ def read_board_bounds():
     src = (REPO_ROOT / "vba-export" / "DigitBoard.bas").read_text(encoding="utf-8")
     constants = {}
     for name, value in re.findall(
-        r"^(?:Public|Private) Const (BOARD_SIZE|DIGIT_COLS|BOARD_ROWS|OP_COL|FIRST_DIGIT_COL|FIRST_BOARD_ROW)"
+        r"^(?:Public|Private) Const (BOARD_SIZE|DIGIT_COLS|BOARD_ROWS|FIRST_DIGIT_COL|FIRST_BOARD_ROW)"
         r" As Long = (\w+)\s*$", src, re.M
     ):
         constants[name] = int(value) if value.isdigit() else constants[value]
@@ -274,7 +274,7 @@ def check_board_workbook(bounds):
             grid_style = ws.cell(first_row, first_col).style_id
             for row in range(first_row, last_row + 1):
                 assert ws.row_dimensions[row].height == 67.5, (ws.title, row)
-                for col in range(2, last_col + 1):
+                for col in range(first_col, last_col + 1):
                     cell = ws.cell(row, col)
                     if row > 32 or col > 32:
                         assert cell.style_id == grid_style, (ws.title, row, col)
@@ -287,14 +287,14 @@ def check_board_workbook(bounds):
             for dim in ws.column_dimensions.values():
                 for col in range(dim.min, dim.max + 1):
                     widths[col] = dim.width
-            for col in range(2, last_col + 1):
+            for col in range(first_col, last_col + 1):
                 assert abs(widths[col] - widths[first_col]) < 0.001, (ws.title, col)
             assert widths[last_col + 1] < 5
         menu = wb["Menu"]
         address = f"{excel_column(first_col)}{first_row}:{end}{last_row}"
         assert menu["C14"].value == f"Each board: {last_col-first_col+1}x{last_row-first_row+1} board ({address})"
         for i, row in enumerate((4, 6, 8, 10), 1):
-            assert menu.cell(row, 3).hyperlink.location == f"'Board {i}'!C3"
+            assert menu.cell(row, 3).hyperlink.location == f"'Board {i}'!B3"
     finally:
         wb.close()
     print("Workbook board formatting checks passed.")
@@ -445,19 +445,19 @@ def main() -> int:
 
     # 11. All four boards are 99 x 99; the reported sequence now fits.
     bounds = read_board_bounds()
-    assert bounds == (3, 3, 101, 101), bounds
+    assert bounds == (3, 2, 101, 100), bounds
     first_row, first_col, last_row, last_col = bounds
     address = f"{excel_column(first_col)}{first_row}:{excel_column(last_col)}{last_row}"
-    assert address == "C3:CW101", address
+    assert address == "B3:CV101", address
 
     def inside(r1, c1, r2, c2):
         return first_row <= r1 <= r2 <= last_row and first_col <= c1 <= c2 <= last_col
 
-    assert inside(3, 3, 101, 101)
-    assert not inside(2, 3, 3, 3)
-    assert not inside(3, 2, 3, 3)
-    assert not inside(101, 3, 102, 3)
-    assert not inside(3, 101, 3, 102)
+    assert inside(3, 2, 101, 100)
+    assert not inside(2, 2, 3, 2)
+    assert not inside(3, 1, 3, 2)
+    assert not inside(101, 2, 102, 2)
+    assert not inside(3, 100, 3, 101)
 
     sequence = [str(14 + 14 * i) for i in range(14)]
     assert sequence[0] == "14" and sequence[-1] == "196"
@@ -465,8 +465,8 @@ def main() -> int:
     gapped = width + len(sequence) - 1
     assert width == 35 and gapped == 48
     assert width > 30, "sequence did not fit the previous 30 x 30 board"
-    assert inside(3, 3, 3, 3 + width - 1)
-    assert excel_column(3 + width - 1) == "AK"
+    assert inside(3, 2, 3, 2 + width - 1)
+    assert excel_column(2 + width - 1) == "AJ"
     assert inside(last_row, first_col, last_row, first_col + gapped - 1)
     assert inside(last_row - 13, last_col - 2, last_row, last_col)
     assert not inside(3, last_col - 33, 3, last_col - 33 + width - 1)
@@ -605,7 +605,7 @@ def main() -> int:
     assert "BoardContains(destRow, destCol, destRow, destCol + Len(resultText) - 1)" in vba_proc(src, "WriteSelectedArithmetic")
     print("Board edge regression checks passed.")
 
-    # 13. Steps form: 14, add 14, 30 times. The first visible square is operator column B.
+    # 13. Steps form: 14, add 14, 30 times. Column B is the first board square.
     apply = vba_proc(src, "ApplyStepInput")
     prepare = vba_proc(src, "PrepareStepWrite")
     form = (REPO_ROOT / "vba-export" / "StepsForm.frm").read_text(encoding="utf-8")
@@ -613,7 +613,9 @@ def main() -> int:
     assert "message = PrepareStepWrite(" in apply
     assert "WriteRuns ws, startRow, startCol, texts, textCount, wantGap, wantDown, wantStack" in apply
     assert "If TypeName(Selection) = \"Range\" Then\n        RememberStart" in prepare
-    assert 'If startCol = OP_COL And startRow >= FIRST_BOARD_ROW And startRow <= BoardMaxRow() Then\n            startCol = FIRST_DIGIT_COL' in prepare
+    assert "OP_COL" not in src
+    assert "PlaceOperator" not in src
+    assert "startCol = FIRST_DIGIT_COL" not in prepare
     assert "PadTexts texts, textCount, wantPad" in prepare
     assert 'Pad on' in form and 'Gap on' in form
 
@@ -626,8 +628,6 @@ def main() -> int:
                 value = sign + "0" + value[len(sign):]
             values.append(value)
         c = selected_col
-        if c == first_col - 1 and first_row <= selected_row <= last_row:
-            c = first_col
         end = step_bounds(selected_row, c, values, gap=gap)
         ok = inside(selected_row, c, *end)
         return values, (selected_row, c), end, ok
@@ -647,7 +647,7 @@ def main() -> int:
                     values, start, end, ok = form_steps(selected_col, selected_row, pad, gap)
                     assert values == [str(14 * i) for i in range(1, 31)]
                     width = 112 if gap else 83
-                    c = max(selected_col, first_col)
+                    c = selected_col
                     assert start == (selected_row, c)
                     assert end == (selected_row, c + width - 1)
                     assert ok is (not gap)
@@ -663,12 +663,37 @@ def main() -> int:
                     assert small[3]
 
     reported = form_steps(2, 4, True, False)
-    assert reported[1:] == ((4, 3), (4, 85), True)
-    assert excel_column(reported[2][1]) == "CG"
-    assert not inside(4, 2, 4, 84)  # The old path rejected B4.
+    assert reported[1:] == ((4, 2), (4, 84), True)
+    assert excel_column(reported[2][1]) == "CF"
     assert not form_steps(1, 4, True, False)[3]
     assert not form_steps(2, 102, True, False)[3]
     assert not form_steps(last_col, 4, True, False)[3]
+
+    # 14. Drop digit removes every occurrence of the chosen digit.
+    drop = vba_proc(src, "DropDigit")
+    assert "ExpandJoinedRange(scan, True)" in drop
+    assert "DropDigitFromText" in vba_proc(src, "DropOneRun")
+    assert "keep.Select" not in drop
+    drop_form = (REPO_ROOT / "vba-export" / "DropPopup.frm").read_text(encoding="utf-8")
+    for digit in range(10):
+        assert f"Private Sub Drop{digit}_Click()" in drop_form
+        assert f'DigitBoard.DropDigit "{digit}"' in drop_form
+
+    def drop_digit(text, digit):
+        result = "".join(ch for ch in text if ch != digit)
+        if not any(ch.isdigit() for ch in result):
+            return ""
+        return result
+
+    assert drop_digit("1424", "4") == "12"
+    assert drop_digit("1424", "1") == "424"
+    assert drop_digit("1424", "9") == "1424"
+    assert drop_digit("444", "4") == ""
+    assert drop_digit("-14", "1") == "-4"
+    assert drop_digit("1.4", "1") == ".4"
+    assert drop_digit("014", "0") == "14"
+    assert drop_digit("-4", "4") == ""
+    print("Drop digit reference checks passed.")
     print("Steps form start and padding/gap checks passed.")
 
 

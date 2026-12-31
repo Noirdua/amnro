@@ -605,6 +605,73 @@ def main() -> int:
     assert "BoardContains(destRow, destCol, destRow, destCol + Len(resultText) - 1)" in vba_proc(src, "WriteSelectedArithmetic")
     print("Board edge regression checks passed.")
 
+    # 13. Steps form: 14, add 14, 30 times. The first visible square is operator column B.
+    apply = vba_proc(src, "ApplyStepInput")
+    prepare = vba_proc(src, "PrepareStepWrite")
+    form = (REPO_ROOT / "vba-export" / "StepsForm.frm").read_text(encoding="utf-8")
+    assert "DigitBoard.ApplyStepInput(mKind," in vba_proc(form, "SeqWrite_Click")
+    assert "message = PrepareStepWrite(" in apply
+    assert "WriteRuns ws, startRow, startCol, texts, textCount, wantGap, wantDown, wantStack" in apply
+    assert "If TypeName(Selection) = \"Range\" Then\n        RememberStart" in prepare
+    assert 'If startCol = OP_COL And startRow >= FIRST_BOARD_ROW And startRow <= BoardMaxRow() Then\n            startCol = FIRST_DIGIT_COL' in prepare
+    assert "PadTexts texts, textCount, wantPad" in prepare
+    assert 'Pad on' in form and 'Gap on' in form
+
+    def form_steps(selected_col, selected_row, pad, gap, start=14, add=14, times=30):
+        values = []
+        for i in range(times):
+            value = str(start + add * i)
+            if pad and len(value.lstrip("+-")) == 1:
+                sign = value[0] if value[0] in "+-" else ""
+                value = sign + "0" + value[len(sign):]
+            values.append(value)
+        c = selected_col
+        if c == first_col - 1 and first_row <= selected_row <= last_row:
+            c = first_col
+        end = step_bounds(selected_row, c, values, gap=gap)
+        ok = inside(selected_row, c, *end)
+        return values, (selected_row, c), end, ok
+
+    # Previous joined run on row 3; the selection itself determines the new start.
+    previous = {}
+    cursor = first_col
+    for i in range(30):
+        for ch in str(14 * (i + 1)):
+            previous[(3, cursor)] = ch
+            cursor += 1
+
+    for selected_row in (3, 4):
+        for selected_col in (2, 3, 4):
+            for pad in (False, True):
+                for gap in (False, True):
+                    values, start, end, ok = form_steps(selected_col, selected_row, pad, gap)
+                    assert values == [str(14 * i) for i in range(1, 31)]
+                    width = 112 if gap else 83
+                    c = max(selected_col, first_col)
+                    assert start == (selected_row, c)
+                    assert end == (selected_row, c + width - 1)
+                    assert ok is (not gap)
+                    board = dict(previous)
+                    if ok and not any((selected_row, x) in board for x in range(c, end[1] + 1)):
+                        for offset, ch in enumerate("".join(values)):
+                            board[(selected_row, c + offset)] = ch
+                        assert "".join(board[(selected_row, x)] for x in range(c, end[1] + 1)) == "".join(values)
+                    assert {k: v for k, v in board.items() if k[0] == 3 and k in previous} == previous
+                    small = form_steps(selected_col, selected_row, pad, gap, start=1, add=1, times=3)
+                    assert small[0] == (["01", "02", "03"] if pad else ["1", "2", "3"])
+                    assert small[2][1] - small[1][1] + 1 == (6 if pad else 3) + (2 if gap else 0)
+                    assert small[3]
+
+    reported = form_steps(2, 4, True, False)
+    assert reported[1:] == ((4, 3), (4, 85), True)
+    assert excel_column(reported[2][1]) == "CG"
+    assert not inside(4, 2, 4, 84)  # The old path rejected B4.
+    assert not form_steps(1, 4, True, False)[3]
+    assert not form_steps(2, 102, True, False)[3]
+    assert not form_steps(last_col, 4, True, False)[3]
+    print("Steps form start and padding/gap checks passed.")
+
+
     print("ALL REFERENCE CHECKS PASSED.")
     return 0
 

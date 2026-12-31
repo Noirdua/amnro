@@ -115,7 +115,14 @@ Private Function ConfirmWriteBounds(ByVal ws As Worksheet, ByVal r1 As Long, ByV
     End If
     If IsBoardSheet(ws) Then
         If Not BoardContains(r1, c1, r2, c2) Then
-            MsgBox actionName & " would extend past the " & BoardDescription() & ".", vbExclamation, actionName
+            If actionName = "Write Steps" Then
+                MsgBox actionName & " would extend past the " & BoardDescription() & "." & vbCrLf & vbCrLf & _
+                       "Start: " & ws.Cells(r1, c1).Address(False, False) & vbCrLf & _
+                       "Needed: " & CStr(c2 - c1 + 1) & " columns x " & CStr(r2 - r1 + 1) & " rows" & vbCrLf & _
+                       "Last cell: " & ws.Cells(r2, c2).Address(False, False), vbExclamation, actionName
+            Else
+                MsgBox actionName & " would extend past the " & BoardDescription() & ".", vbExclamation, actionName
+            End If
             Exit Function
         End If
     End If
@@ -1789,19 +1796,12 @@ Public Function ApplyStepInput(ByVal kind As String, ByVal numberText As String,
     Dim startRow As Long
     Dim startCol As Long
 
-    message = FillStep(kind, numberText, stepText, timesText, texts, textCount)
+    message = PrepareStepWrite(kind, numberText, stepText, timesText, wantPad, _
+                               ws, startRow, startCol, texts, textCount)
     If Len(message) > 0 Then
         ApplyStepInput = message
         Exit Function
     End If
-    If TypeName(Selection) = "Range" Then
-        RememberStart
-    End If
-    If Not StartAt(ws, startRow, startCol) Then
-        ApplyStepInput = "Select a starting cell"
-        Exit Function
-    End If
-    PadTexts texts, textCount, wantPad
     Application.EnableEvents = False
     Application.ScreenUpdating = False
     WriteRuns ws, startRow, startCol, texts, textCount, wantGap, wantDown, wantStack
@@ -1810,6 +1810,37 @@ Public Function ApplyStepInput(ByVal kind As String, ByVal numberText As String,
     SetStatusText StepFormula(kind, numberText, stepText, timesText, wantGap, wantPad, wantDown)
     ReturnFocusToSheet
     ApplyStepInput = ""
+End Function
+
+' Shared by the Steps form and tests. Resolves the current selection without writing cells.
+Public Function PrepareStepWrite(ByVal kind As String, ByVal numberText As String, ByVal stepText As String, _
+                               ByVal timesText As String, ByVal wantPad As Boolean, ByRef ws As Worksheet, _
+                               ByRef startRow As Long, ByRef startCol As Long, ByRef texts() As String, _
+                               ByRef textCount As Long) As String
+    Dim message As String
+
+    message = FillStep(kind, numberText, stepText, timesText, texts, textCount)
+    If Len(message) > 0 Then
+        PrepareStepWrite = message
+        Exit Function
+    End If
+    If TypeName(Selection) = "Range" Then
+        RememberStart
+    End If
+    If Not StartAt(ws, startRow, startCol) Then
+        PrepareStepWrite = "Select a starting cell"
+        Exit Function
+    End If
+    ' The leftmost square of the visible grid is the operator column B.
+    ' It looks identical to the digit squares, so begin these steps in C
+    ' and leave any operator in B unchanged.
+    If IsBoardSheet(ws) Then
+        If startCol = OP_COL And startRow >= FIRST_BOARD_ROW And startRow <= BoardMaxRow() Then
+            startCol = FIRST_DIGIT_COL
+        End If
+    End If
+    PadTexts texts, textCount, wantPad
+    PrepareStepWrite = ""
 End Function
 
 Public Function AddSteps(ByVal Start As Double, ByVal Add As Double, ByVal times As Double, Optional ByVal Gap As Boolean = False, Optional ByVal Pad As Boolean = False, Optional ByVal down As Boolean = False, Optional ByVal Split As Boolean = False) As Variant

@@ -547,6 +547,141 @@ Cleanup:
     If errNumber <> 0 Then Err.Raise errNumber, "AmnroTests", errText
 End Sub
 
+' @xlide-test
+Public Sub Test_StepsForm_StartColumnsPadAndGap()
+    Dim ws As Worksheet
+    Dim previousSheet As Object
+    Dim previousSelection As Object
+    Dim eventsWere As Boolean
+    Dim r As Long
+    Dim c As Long
+    Dim padIndex As Long
+    Dim gapIndex As Long
+    Dim wantPad As Boolean
+    Dim wantGap As Boolean
+    Dim targetWs As Worksheet
+    Dim startRow As Long
+    Dim startCol As Long
+    Dim endRow As Long
+    Dim endCol As Long
+    Dim texts() As String
+    Dim textCount As Long
+    Dim message As String
+    Dim label As String
+    Dim expectedCol As Long
+    Dim expectedWidth As Long
+    Dim i As Long
+    Dim errNumber As Long
+    Dim errText As String
+
+    Set previousSheet = ActiveSheet
+    Set previousSelection = Selection
+    eventsWere = Application.EnableEvents
+    On Error GoTo Cleanup
+    Application.EnableEvents = False
+    Set ws = ThisWorkbook.Worksheets("Board 4")
+    ws.Activate
+
+    ' B is the leftmost visible square; C and D are digit columns.
+    For r = 3 To 4
+        For c = 2 To 4
+            For padIndex = 0 To 1
+                For gapIndex = 0 To 1
+                    wantPad = (padIndex = 1)
+                    wantGap = (gapIndex = 1)
+                    ws.Cells(r, c).Select
+                    label = ws.Cells(r, c).Address(False, False) & " pad=" & CStr(wantPad) & " gap=" & CStr(wantGap)
+                    message = DigitBoard.PrepareStepWrite("add", "14", "14", "30", wantPad, _
+                                                          targetWs, startRow, startCol, texts, textCount)
+                    AssertEq message, "", label & " input"
+                    AssertEq targetWs.Name, ws.Name, label & " sheet"
+                    expectedCol = c
+                    If c = DigitBoard.OP_COL Then expectedCol = DigitBoard.FIRST_DIGIT_COL
+                    AssertEq startRow, r, label & " row"
+                    AssertEq startCol, expectedCol, label & " start column"
+                    AssertEq textCount, 30, label & " term count"
+                    AssertEq texts(1), "14", label & " first value"
+                    AssertEq texts(30), "420", label & " last value"
+                    For i = 1 To textCount
+                        AssertEq texts(i), CStr(14 * i), label & " value"
+                    Next i
+                    DigitBoard.StepWriteBounds startRow, startCol, texts, textCount, wantGap, False, False, endRow, endCol
+                    expectedWidth = 83
+                    If wantGap Then expectedWidth = 112
+                    AssertEq endRow, r, label & " across stays in row"
+                    AssertEq endCol, expectedCol + expectedWidth - 1, label & " end column"
+                    AssertEq DigitBoard.BoardContains(startRow, startCol, endRow, endCol), Not wantGap, label & " fits"
+
+                    ' A single-digit value must differ between pad on and pad off.
+                    message = DigitBoard.PrepareStepWrite("add", "1", "1", "3", wantPad, _
+                                                          targetWs, startRow, startCol, texts, textCount)
+                    AssertEq message, "", label & " small input"
+                    If wantPad Then
+                        AssertEq texts(1), "01", label & " padded value"
+                        DigitBoard.StepWriteBounds startRow, startCol, texts, textCount, wantGap, False, False, endRow, endCol
+                        expectedWidth = 6
+                    Else
+                        AssertEq texts(1), "1", label & " unpadded value"
+                        DigitBoard.StepWriteBounds startRow, startCol, texts, textCount, wantGap, False, False, endRow, endCol
+                        expectedWidth = 3
+                    End If
+                    If wantGap Then expectedWidth = expectedWidth + 2
+                    AssertEq startCol, expectedCol, label & " small start"
+                    AssertEq endCol, expectedCol + expectedWidth - 1, label & " small end"
+                    AssertTrue DigitBoard.BoardContains(startRow, startCol, endRow, endCol), label & " small sequence fits"
+                Next gapIndex
+            Next padIndex
+        Next c
+    Next r
+
+    ' Downward steps from B also begin at C.
+    ws.Range("B4").Select
+    message = DigitBoard.PrepareStepWrite("times", "14", "", "30", True, _
+                                          targetWs, startRow, startCol, texts, textCount)
+    AssertEq message, "", "downward input"
+    AssertEq startCol, DigitBoard.FIRST_DIGIT_COL, "downward B maps to C"
+    DigitBoard.StepWriteBounds startRow, startCol, texts, textCount, False, True, False, endRow, endCol
+    AssertEq endRow, 33, "downward end row"
+    AssertTrue DigitBoard.BoardContains(startRow, startCol, endRow, endCol), "downward steps fit"
+
+    ' Only operator cells within board rows are redirected.
+    ws.Range("A4").Select
+    message = DigitBoard.PrepareStepWrite("add", "14", "14", "30", True, _
+                                          targetWs, startRow, startCol, texts, textCount)
+    DigitBoard.StepWriteBounds startRow, startCol, texts, textCount, False, False, False, endRow, endCol
+    AssertEq startCol, 1, "A remains outside"
+    AssertTrue Not DigitBoard.BoardContains(startRow, startCol, endRow, endCol), "A is rejected"
+
+    ws.Range("B102").Select
+    message = DigitBoard.PrepareStepWrite("add", "14", "14", "30", True, _
+                                          targetWs, startRow, startCol, texts, textCount)
+    DigitBoard.StepWriteBounds startRow, startCol, texts, textCount, False, False, False, endRow, endCol
+    AssertEq startCol, DigitBoard.OP_COL, "B below board is not redirected"
+    AssertTrue Not DigitBoard.BoardContains(startRow, startCol, endRow, endCol), "B below board is rejected"
+
+    ' Redirecting B must not bypass the right edge.
+    ws.Range("CW4").Select
+    message = DigitBoard.PrepareStepWrite("add", "14", "14", "30", True, _
+                                          targetWs, startRow, startCol, texts, textCount)
+    DigitBoard.StepWriteBounds startRow, startCol, texts, textCount, False, False, False, endRow, endCol
+    AssertEq startCol, 101, "CW remains CW"
+    AssertTrue Not DigitBoard.BoardContains(startRow, startCol, endRow, endCol), "right edge overflow is rejected"
+
+    AssertEq DigitBoard.StepFormula("add", "14", "14", "30", False, True, False, False), _
+             "=AddSteps(14,14,30,FALSE,TRUE,FALSE,FALSE)", "reported form settings"
+Cleanup:
+    errNumber = Err.Number
+    errText = Err.Description
+    On Error Resume Next
+    If Not previousSheet Is Nothing Then
+        previousSheet.Activate
+        If Not previousSelection Is Nothing Then previousSelection.Select
+    End If
+    Application.EnableEvents = eventsWere
+    On Error GoTo 0
+    If errNumber <> 0 Then Err.Raise errNumber, "AmnroTests", errText
+End Sub
+
 Public Sub RunAllAmnroTests()
     Test_DRoot_Core
     Test_DRootSigned_NegativeOrigin
@@ -561,5 +696,6 @@ Public Sub RunAllAmnroTests()
     Test_JoinedResults_WholeSumAndProduct
     Test_Board_99By99
     Test_Board_FirstAndLastEdges
+    Test_StepsForm_StartColumnsPadAndGap
     MsgBox "All AmnroTests passed.", vbInformation, "AmnroTests"
 End Sub

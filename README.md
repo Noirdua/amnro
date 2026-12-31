@@ -91,6 +91,8 @@ Everything is on the right-click **Arithmetic** menu (right-click any cell) and 
 | **Opposite** | Apply the nines-complement (preserving leading zeros and large integers) |
 | **Reverse** | Reverse the digits of the selected signed number(s) in place |
 | **Rotate** | Transpose the run around the selected cell (preserves live formulas and checks bounds/overwrite first) |
+| **Join digits** | Make 2+ adjacent single-digit cells in one row read as one number across the same cells (e.g. `1` and `4` show as `14`) |
+| **Split digits** | Undo **Join digits** for every joined group touched by the selection |
 | **Add x** | Repeated addition (opens the Steps window) |
 | **Times** | Step-by-step multiplication (opens the Steps window) |
 | **Clear** | Empty the selected squares |
@@ -100,6 +102,41 @@ Everything is on the right-click **Arithmetic** menu (right-click any cell) and 
 | **Root tint** | Colour the selection by its digital root |
 | **Letter tint** | Display each cell's letter via custom number format without overwriting digits or formulas |
 | **Letter level** | Cycle the letter tint level (1, 2, 3) |
+
+### Join digits and Split digits
+
+Each digit normally sits centred in its own square, so `1` and `4` in neighbouring
+squares look like two separate digits. To show them as one number without squeezing
+them into a single box:
+
+1. Select 2 or more adjacent cells in one row on `Board 1`..`Board 4` (inside `C3:AF32`),
+   each holding a single digit `0`-`9`.
+2. Right-click and choose **Arithmetic > Join digits** (or run the macro `JoinSelectedDigits`).
+
+The digits stay in their own cells, which keep their size. The cells lean toward each
+other (the left cells are right-aligned, the right cells left-aligned) and the borders
+between them are removed, with one outline around the group, so `1` and `4` read as `14`
+across both squares. No cells are merged, so every digit stays in its own cell and
+formulas are untouched.
+
+- **Facts:** a number that comes from a joined group is marked `(joined)`, for example
+  `number 14 (joined)`. A standalone `-` or `+` cell directly before the group applies to
+  the whole number, so `-` then joined `1` `4` reads as `-14 (joined)`.
+- **Arithmetic:** adjacent digit cells in a row were already read as one number (`1` `4`
+  is `14` for the signed sum, roots, Steps defaults and so on). Joining keeps that and
+  adds the visual grouping and the Facts marker.
+- **Split digits:** select any cell of a joined group (or a range touching it) and run
+  **Arithmetic > Split digits** (macro `SplitSelectedDigits`). The cells go back to
+  centred digits with their normal thin borders.
+- **Persistence:** groups are recorded on the very hidden sheet `_JoinGroups`
+  (`Sheet`, `Row`, `StartCol`, `EndCol`), so they survive save and reopen.
+- **Cleanup:** if a cell in a joined group is cleared or overwritten with something other
+  than a single digit, the group is dropped and the remaining cells return to normal.
+- Joining works with letter tint (which uses the number format) and with the board
+  digit colours (conditional formatting), because it only changes alignment and borders.
+- Two-cell groups read tightest. In groups of 3 or more, the end digits move inward and
+  the inner borders disappear, but Excel's fixed left/centre/right alignment can leave
+  some space between the inner digits.
 
 ### Root tint and Letter tint
 

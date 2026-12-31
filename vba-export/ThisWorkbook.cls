@@ -22,6 +22,7 @@ Private Sub Workbook_SheetChange(ByVal Sh As Object, ByVal target As Range)
     End If
     Set ws = Sh
     DigitBoard.DropTintCells ws, target
+    DigitBoard.PruneJoinGroups
     DigitBoard.ExpandHash ws, target
     DigitBoard.ClearEmptied ws, target
 End Sub

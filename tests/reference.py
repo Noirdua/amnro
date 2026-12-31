@@ -112,6 +112,81 @@ def decimal_loop(denom: int, numer: int = 1) -> tuple[str, bool]:
     return rep, midy_ok
 
 
+def _is_digit(s: str) -> bool:
+    return len(s) == 1 and s in "0123456789"
+
+
+def tokenize_cells(cells, joins=None):
+    """Reference model of AmnroModel.TokenizeCellsMarked.
+
+    cells: list of (text, row, col). joins: optional list of join-group ids (0 = none).
+    Returns list of (token, joined_flag).
+    """
+    joins = joins or [0] * len(cells)
+    out = []
+    run = ""
+    run_joined = False
+    run_row = run_col = 0
+
+    def flush():
+        nonlocal run, run_joined
+        if run and _is_signed_number(run):
+            out.append((run, run_joined))
+        run = ""
+        run_joined = False
+
+    for (text, row, col), jid in zip(cells, joins):
+        txt = text.strip()
+        if not txt:
+            flush()
+            run_row = run_col = 0
+        elif _is_digit(txt) or txt in "+-.":
+            if run:
+                if row != run_row or col != run_col + 1:
+                    flush()
+                elif txt in "+-":
+                    flush()
+                elif txt == "." and "." in run:
+                    flush()
+            run += txt
+            run_row, run_col = row, col
+            if jid:
+                run_joined = True
+        else:
+            flush()
+            run_row = run_col = 0
+            if _is_signed_number(txt):
+                out.append((txt, False))
+    flush()
+    return out
+
+
+def _is_signed_number(s: str) -> bool:
+    body = s[1:] if s[:1] in "+-" else s
+    if not body or body.count(".") > 1:
+        return False
+    digits = body.replace(".", "")
+    return bool(digits) and all(ch in "0123456789" for ch in digits) and not (body == ".")
+
+
+def joined_number_text(tokens) -> str:
+    return " ".join(t + (" (joined)" if j else "") for t, j in tokens)
+
+
+def join_align_for(pos: int, n: int) -> str:
+    if n < 2 or pos < 1 or pos > n:
+        return "center"
+    if pos == 1:
+        return "right"
+    if pos == n:
+        return "left"
+    if n % 2 == 1 and pos == (n + 1) // 2:
+        return "center"
+    if pos <= n // 2:
+        return "right"
+    return "left"
+
+
 def main() -> int:
     # 1. Core DRoot & negative-origin tests
     assert droot(0) == 0
@@ -195,6 +270,21 @@ def main() -> int:
             assert groups[("English", res)] == en_expected, f"English {res} mismatch: {groups[('English', res)]} vs {en_expected}"
             assert groups[("Hebrew", res)] == he_expected, f"Hebrew {res} mismatch: {groups[('Hebrew', res)]} vs {he_expected}"
         print("Verified all 9 cross-alphabet +9 chains against /workspace/tarot-system/alphabet-index.md.")
+
+    # 8. Join digits: groups, sign before a joined group, Facts "(joined)" marker, alignment
+    cells = [("1", 3, 3), ("4", 3, 4), ("5", 3, 6), ("6", 3, 7), ("-", 3, 9), ("1", 3, 10), ("4", 3, 11), ("0", 4, 3), ("7", 4, 4)]
+    plain = tokenize_cells(cells)
+    assert plain == [("14", False), ("56", False), ("-14", False), ("07", False)], plain
+    joined = tokenize_cells(cells, [1, 1, 0, 0, 0, 2, 2, 3, 3])
+    assert [t for t, _ in joined] == [t for t, _ in plain], "join groups must not change token values"
+    assert [j for _, j in joined] == [True, False, True, True], joined
+    assert joined_number_text(joined) == "14 (joined) 56 -14 (joined) 07 (joined)"
+    assert joined_number_text(plain) == "14 56 -14 07"
+    assert [join_align_for(i, 2) for i in (1, 2)] == ["right", "left"]
+    assert [join_align_for(i, 3) for i in (1, 2, 3)] == ["right", "center", "left"]
+    assert [join_align_for(i, 4) for i in (1, 2, 3, 4)] == ["right", "right", "left", "left"]
+    assert join_align_for(1, 1) == "center"
+    print("Join digits reference checks passed.")
 
     print("ALL REFERENCE CHECKS PASSED.")
     return 0

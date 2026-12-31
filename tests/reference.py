@@ -486,6 +486,125 @@ def main() -> int:
     check_board_workbook(bounds)
     print("99 x 99 board reference checks passed.")
 
+    # 12. Writers starting at the first board row/column and ending at the last edges.
+    def vba_proc(src, name):
+        m = re.search(r"^(?:Public |Private )?(?:Sub|Function) " + name + r"\b.*?^End (?:Sub|Function)",
+                      src, re.M | re.S)
+        assert m, name
+        return m.group(0)
+
+    src = board_src
+    writer = vba_proc(src, "StepWriteBounds")
+    assert "StepWriteBounds startRow, startCol" in vba_proc(src, "WriteRuns")
+    assert "BoardContains = (r1 >= FIRST_BOARD_ROW And r2 <= BoardMaxRow() And c1 >= FIRST_DIGIT_COL And c2 <= BoardMaxCol())" in src
+
+    def step_bounds(r, c, values, gap=False, down=False, stack=False):
+        end_r, end_c = r, c
+        for i, value in enumerate(values):
+            w = len(value)
+            if down:
+                if stack:
+                    end_r = max(end_r, r + w - 1)
+                    r += w
+                else:
+                    end_c = max(end_c, c + w - 1)
+                    end_r = max(end_r, r)
+                    r += 1
+                if gap and i < len(values) - 1:
+                    r += 1
+            else:
+                end_c = max(end_c, c + w - 1)
+                c += w
+                if gap and i < len(values) - 1:
+                    c += 1
+        return end_r, end_c
+
+    def fits(r, c, values, **kw):
+        er, ec = step_bounds(r, c, values, **kw)
+        return inside(r, c, er, ec)
+
+    expected_lines = [
+        "If rowIndex + width - 1 > lastRow Then lastRow = rowIndex + width - 1",
+        "If col + width - 1 > lastCol Then lastCol = col + width - 1",
+        "If wantGap And index < textCount Then rowIndex = rowIndex + 1",
+        "If wantGap And index < textCount Then col = col + 1",
+    ]
+    for line in expected_lines:
+        assert line in writer, line
+
+    for values in (
+        [str(14 + 14 * i) for i in range(14)],
+        [str(14 * i) for i in range(1, 15)],
+        ["-14", "-12", "-10"],
+    ):
+        for gap in (False, True):
+            w = sum(map(len, values)) + (len(values) - 1 if gap else 0)
+            rows = len(values) + (len(values) - 1 if gap else 0)
+            assert step_bounds(first_row, first_col, values, gap=gap) == (first_row, first_col + w - 1)
+            assert fits(first_row, first_col, values, gap=gap)
+            assert fits(first_row, first_col + 1, values, gap=gap)
+            assert step_bounds(first_row, last_col - w + 1, values, gap=gap)[1] == last_col
+            assert fits(first_row, last_col - w + 1, values, gap=gap)
+            assert not fits(first_row, last_col - w + 2, values, gap=gap)
+            assert not fits(first_row, first_col - 1, values, gap=gap)
+            assert fits(first_row, first_col, values, gap=gap, down=True)
+            assert step_bounds(last_row - rows + 1, first_col, values, gap=gap, down=True)[0] == last_row
+            assert fits(last_row - rows + 1, first_col, values, gap=gap, down=True)
+            assert not fits(last_row - rows + 2, first_col, values, gap=gap, down=True)
+            assert fits(first_row, last_col, values, gap=gap, down=True, stack=True)
+            assert step_bounds(last_row - w + 1, first_col, values, gap=gap, down=True, stack=True) == (last_row, first_col)
+            assert fits(last_row - w + 1, first_col, values, gap=gap, down=True, stack=True)
+            assert not fits(last_row - w + 2, first_col, values, gap=gap, down=True, stack=True)
+
+    # Expand checks only the cells it writes.
+    expand = vba_proc(src, "ExpandHash")
+    assert "startCol = target.Column" in expand
+    assert 'ConfirmWriteBounds(ws, target.Row, startCol, target.Row, startCol + width - 1, "Expand", target)' in expand
+    for w in (2, 35, 99):
+        assert inside(first_row, first_col, first_row, first_col + w - 1)
+        assert inside(last_row, last_col - w + 1, last_row, last_col)
+        assert not inside(last_row, last_col - w + 2, last_row, last_col + 1)
+
+    # Rotate anchors explicit board selections at their top-left corner.
+    rotate = vba_proc(src, "RotateSelection")
+    assert "Set pivot = ws.Cells(topRow, firstCol)" in rotate
+    for length in (2, 35, 99):
+        horizontal = [(first_row + i, first_col) for i in range(length)]
+        vertical = [(last_row - length + 1, first_col + i) for i in range(length)]
+        assert inside(*horizontal[0], *horizontal[-1])
+        assert inside(*vertical[0], *vertical[-1])
+
+    # PlaceNumber is right-aligned and may fill the whole last row.
+    place = vba_proc(src, "PlaceNumber")
+    assert "BoardContains(SheetRow(gridRow), UnitsCol() - Len(numberText) + 1, SheetRow(gridRow), UnitsCol())" in place
+    for w in (1, 2, 99):
+        c = last_col - w + 1
+        assert inside(first_row, c, first_row, last_col)
+        assert inside(last_row, c, last_row, last_col)
+    assert last_col - 99 + 1 == first_col
+
+    # Sum/product results: only neighbouring cells inside the board are separators.
+    free = vba_proc(src, "FreeResultPosition")
+    assert "If i >= FIRST_DIGIT_COL And i <= BoardMaxCol() Then" in free
+    row_free = vba_proc(src, "RowHasFreeResultSpace")
+    assert "occupied(0) = False" in row_free
+    assert "occupied(DIGIT_COLS + 1) = False" in row_free
+
+    def result_free(c, w, occupied):
+        if w < 1 or not inside(first_row, c, first_row, c + w - 1):
+            return False
+        return not any(i in occupied for i in range(c - 1, c + w + 1) if first_col <= i <= last_col)
+
+    outside = {first_col - 1, last_col + 1}
+    assert result_free(first_col, 2, outside)
+    assert result_free(last_col - 1, 2, outside)
+    assert result_free(first_col, 99, outside)
+    assert not result_free(first_col, 2, outside | {first_col + 2})
+    assert not result_free(first_col - 1, 2, set())
+    assert not result_free(last_col, 2, set())
+    assert "BoardContains(destRow, destCol, destRow, destCol + Len(resultText) - 1)" in vba_proc(src, "WriteSelectedArithmetic")
+    print("Board edge regression checks passed.")
+
     print("ALL REFERENCE CHECKS PASSED.")
     return 0
 

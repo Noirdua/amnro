@@ -433,6 +433,120 @@ Public Sub Test_Board_99By99()
     AssertTrue DigitBoard.BoardContains(lastRow - 13, lastCol - 2, lastRow, lastCol), "example fits downward"
 End Sub
 
+Private Function TestStepsFit(ByVal r As Long, ByVal c As Long, ByVal preview As String, ByVal wantGap As Boolean, ByVal wantDown As Boolean, ByVal wantStack As Boolean, ByRef endRow As Long, ByRef endCol As Long) As Boolean
+    Dim texts() As String
+    Dim i As Long
+    Dim parts() As String
+
+    parts = Split(preview, " ")
+    ReDim texts(1 To UBound(parts) + 1)
+    For i = 0 To UBound(parts)
+        texts(i + 1) = parts(i)
+    Next i
+    DigitBoard.StepWriteBounds r, c, texts, UBound(texts), wantGap, wantDown, wantStack, endRow, endCol
+    TestStepsFit = DigitBoard.BoardContains(r, c, endRow, endCol)
+End Function
+
+' @xlide-test
+Public Sub Test_Board_FirstAndLastEdges()
+    Dim firstRow As Long
+    Dim firstCol As Long
+    Dim lastRow As Long
+    Dim lastCol As Long
+    Dim endRow As Long
+    Dim endCol As Long
+    Dim preview As String
+    Dim width As Long
+    Dim kindIndex As Long
+    Dim gapIndex As Long
+    Dim ws As Worksheet
+    Dim active As Object
+    Dim eventsWere As Boolean
+    Dim kind As String
+    Dim wantGap As Boolean
+    Dim alertsWere As Boolean
+    Dim errNumber As Long
+    Dim errText As String
+
+    firstRow = DigitBoard.FIRST_BOARD_ROW
+    firstCol = DigitBoard.FIRST_DIGIT_COL
+    lastRow = firstRow + DigitBoard.BOARD_ROWS - 1
+    lastCol = firstCol + DigitBoard.DIGIT_COLS - 1
+
+    For kindIndex = 1 To 2
+        If kindIndex = 1 Then
+            kind = "add"
+            preview = DigitBoard.StepPreview(kind, "14", "14", "14", False)
+        Else
+            kind = "times"
+            preview = DigitBoard.StepPreview(kind, "14", "", "14", False)
+        End If
+        For gapIndex = 0 To 1
+            wantGap = (gapIndex = 1)
+            width = TestStepWidth(preview, wantGap)
+
+            AssertTrue TestStepsFit(firstRow, firstCol, preview, wantGap, False, False, endRow, endCol), kind & " starts at C3"
+            AssertEq endRow, firstRow, kind & " first row unchanged"
+            AssertEq endCol, firstCol + width - 1, kind & " exact horizontal end"
+
+            AssertTrue TestStepsFit(firstRow, lastCol - width + 1, preview, wantGap, False, False, endRow, endCol), kind & " reaches last column"
+            AssertEq endCol, lastCol, kind & " ends in CW"
+            AssertTrue Not TestStepsFit(firstRow, lastCol - width + 2, preview, wantGap, False, False, endRow, endCol), kind & " rejects past CW"
+            AssertTrue Not TestStepsFit(firstRow, firstCol - 1, preview, wantGap, False, False, endRow, endCol), kind & " rejects operator column"
+
+            AssertTrue TestStepsFit(firstRow, firstCol, preview, wantGap, True, False, endRow, endCol), kind & " down from C3"
+            AssertEq endRow, firstRow + 13 + 13 * gapIndex, kind & " downward rows"
+            AssertTrue TestStepsFit(lastRow - (13 + 13 * gapIndex), firstCol, preview, wantGap, True, False, endRow, endCol), kind & " reaches last row"
+            AssertEq endRow, lastRow, kind & " ends in row 101"
+            AssertTrue Not TestStepsFit(lastRow - (13 + 13 * gapIndex) + 1, firstCol, preview, wantGap, True, False, endRow, endCol), kind & " rejects past row 101"
+
+            AssertTrue TestStepsFit(firstRow, lastCol, preview, wantGap, True, True, endRow, endCol), kind & " stacked digits in last column"
+            AssertEq endRow, firstRow + width - 1, kind & " stacked end"
+            AssertTrue TestStepsFit(lastRow - width + 1, firstCol, preview, wantGap, True, True, endRow, endCol), kind & " stacked to last row"
+            AssertEq endCol, firstCol, kind & " stacked keeps first column"
+            AssertTrue Not TestStepsFit(lastRow - width + 2, firstCol, preview, wantGap, True, True, endRow, endCol), kind & " stacked rejects past row 101"
+        Next gapIndex
+    Next kindIndex
+
+    ' Expand, Rotate and PlaceNumber edge coordinates.
+    AssertTrue DigitBoard.BoardContains(firstRow, firstCol, firstRow, firstCol + 99 - 1), "expand full first row"
+    AssertTrue DigitBoard.BoardContains(firstRow, firstCol, lastRow, firstCol), "rotate full first row into first column"
+    AssertTrue Not DigitBoard.BoardContains(firstRow, firstCol - 1, firstRow, firstCol), "rotate into operator column is rejected"
+    AssertTrue DigitBoard.BoardContains(lastRow, lastCol - 99 + 1, lastRow, lastCol), "PlaceNumber fills last row"
+    AssertTrue DigitBoard.BoardContains(firstRow + DigitBoard.BOARD_ROWS - 1, firstCol, lastRow, firstCol), "PlaceNumber first column"
+
+    ' Sum/product placement: cells outside the board must not block edge columns.
+    Set active = ActiveSheet
+    eventsWere = Application.EnableEvents
+    On Error GoTo Cleanup
+    Application.EnableEvents = False
+    Set ws = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    ws.Cells(firstRow, firstCol - 1).Value = "+"
+    ws.Cells(firstRow, lastCol + 1).Value = "x"
+    AssertTrue DigitBoard.FreeResultPosition(ws, firstRow, firstCol, 2), "operator in B does not block C"
+    AssertTrue DigitBoard.FreeResultPosition(ws, firstRow, lastCol - 1, 2), "margin does not block CW"
+    AssertTrue DigitBoard.FreeResultPosition(ws, firstRow, firstCol, 99), "full-width result fits"
+    AssertTrue DigitBoard.FreeResultPosition(ws, lastRow, firstCol, 2), "result can use last row"
+    AssertTrue Not DigitBoard.FreeResultPosition(ws, firstRow, firstCol - 1, 2), "result cannot use operator column"
+    AssertTrue Not DigitBoard.FreeResultPosition(ws, firstRow, lastCol, 2), "result cannot pass last column"
+    ws.Cells(firstRow, firstCol + 2).Value = "5"
+    AssertTrue Not DigitBoard.FreeResultPosition(ws, firstRow, firstCol, 2), "adjacent board digit still separates results"
+Cleanup:
+    errNumber = Err.Number
+    errText = Err.Description
+    On Error Resume Next
+    If Not ws Is Nothing Then
+        alertsWere = Application.DisplayAlerts
+        Application.DisplayAlerts = False
+        ws.Delete
+        Application.DisplayAlerts = alertsWere
+    End If
+    If Not active Is Nothing Then active.Activate
+    Application.EnableEvents = eventsWere
+    On Error GoTo 0
+    If errNumber <> 0 Then Err.Raise errNumber, "AmnroTests", errText
+End Sub
+
 Public Sub RunAllAmnroTests()
     Test_DRoot_Core
     Test_DRootSigned_NegativeOrigin
@@ -446,5 +560,6 @@ Public Sub RunAllAmnroTests()
     Test_JoinDigits_PartialSelectionReadsWholeGroup
     Test_JoinedResults_WholeSumAndProduct
     Test_Board_99By99
+    Test_Board_FirstAndLastEdges
     MsgBox "All AmnroTests passed.", vbInformation, "AmnroTests"
 End Sub

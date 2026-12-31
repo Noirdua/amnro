@@ -364,6 +364,75 @@ Public Sub Test_JoinedResults_WholeSumAndProduct()
     AssertEq prodLine, "", "single number has no product"
 End Sub
 
+Private Function TestStepWidth(ByVal preview As String, ByVal wantGap As Boolean) As Long
+    Dim parts() As String
+    Dim i As Long
+    Dim width As Long
+
+    parts = Split(preview, " ")
+    For i = LBound(parts) To UBound(parts)
+        width = width + Len(parts(i))
+    Next i
+    If wantGap Then width = width + UBound(parts) - LBound(parts)
+    TestStepWidth = width
+End Function
+
+' @xlide-test
+Public Sub Test_Board_99By99()
+    Dim ws As Worksheet
+    Dim board As Range
+    Dim i As Long
+    Dim firstRow As Long
+    Dim firstCol As Long
+    Dim lastRow As Long
+    Dim lastCol As Long
+    Dim preview As String
+    Dim width As Long
+
+    firstRow = DigitBoard.FIRST_BOARD_ROW
+    firstCol = DigitBoard.FIRST_DIGIT_COL
+    lastRow = firstRow + DigitBoard.BOARD_ROWS - 1
+    lastCol = firstCol + DigitBoard.DIGIT_COLS - 1
+
+    AssertEq DigitBoard.DIGIT_COLS, 99, "board columns"
+    AssertEq DigitBoard.BOARD_ROWS, 99, "board rows"
+    AssertEq DigitBoard.BoardAddress(), "C3:CW101", "board address"
+    AssertEq DigitBoard.BoardDescription(), "99x99 board (C3:CW101)", "board description"
+    AssertEq DigitBoard.BoardStartAddress(), "C3", "board start"
+
+    AssertTrue DigitBoard.BoardContains(firstRow, firstCol, lastRow, lastCol), "whole board is inside"
+    AssertTrue DigitBoard.BoardContains(101, 101, 101, 101), "CW101 is inside"
+    AssertTrue Not DigitBoard.BoardContains(2, 3, 2, 3), "row above board"
+    AssertTrue Not DigitBoard.BoardContains(3, 2, 3, 4), "operator column is outside digits"
+    AssertTrue Not DigitBoard.BoardContains(102, 3, 102, 3), "row below board"
+    AssertTrue Not DigitBoard.BoardContains(101, 100, 101, 102), "past right edge"
+
+    For i = 1 To 4
+        Set ws = ThisWorkbook.Worksheets("Board " & CStr(i))
+        Set board = DigitBoard.BoardRange(ws)
+        AssertEq board.Address(False, False), "C3:CW101", ws.Name & " range"
+        AssertEq board.Rows.Count, 99, ws.Name & " rows"
+        AssertEq board.Columns.Count, 99, ws.Name & " columns"
+        AssertEq ws.Range("B1").MergeArea.Address(False, False), "B1:CW1", ws.Name & " title"
+        AssertEq ws.Range("CW101").NumberFormat, "@", ws.Name & " last cell text format"
+        AssertEq ws.Range("B101").Borders(xlEdgeLeft).LineStyle, xlContinuous, ws.Name & " operator border"
+        AssertTrue Abs(ws.Columns("CW").ColumnWidth - ws.Columns("C").ColumnWidth) < 0.01, ws.Name & " column width"
+        AssertTrue Abs(ws.Rows(101).RowHeight - 67.5) < 0.01, ws.Name & " row height"
+    Next i
+
+    preview = DigitBoard.StepPreview("add", "14", "14", "14", False)
+    AssertEq preview, "14 28 42 56 70 84 98 112 126 140 154 168 182 196", "14 add 14, 14 times"
+    width = TestStepWidth(preview, False)
+    AssertEq width, 35, "14 added repeatedly uses 35 cells"
+    AssertTrue width > 30, "example exceeded the old board"
+    AssertTrue DigitBoard.BoardContains(firstRow, firstCol, firstRow, firstCol + width - 1), "example fits across"
+    AssertEq ws.Cells(firstRow, firstCol + width - 1).Address(False, False), "AK3", "example end cell"
+    width = TestStepWidth(preview, True)
+    AssertEq width, 48, "example with gaps"
+    AssertTrue DigitBoard.BoardContains(lastRow, firstCol, lastRow, firstCol + width - 1), "example with gaps fits last row"
+    AssertTrue DigitBoard.BoardContains(lastRow - 13, lastCol - 2, lastRow, lastCol), "example fits downward"
+End Sub
+
 Public Sub RunAllAmnroTests()
     Test_DRoot_Core
     Test_DRootSigned_NegativeOrigin
@@ -376,5 +445,6 @@ Public Sub RunAllAmnroTests()
     Test_JoinDigits_Alignment
     Test_JoinDigits_PartialSelectionReadsWholeGroup
     Test_JoinedResults_WholeSumAndProduct
+    Test_Board_99By99
     MsgBox "All AmnroTests passed.", vbInformation, "AmnroTests"
 End Sub

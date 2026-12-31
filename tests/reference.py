@@ -233,6 +233,73 @@ def whole_arithmetic_line(tokens):
     return f"total {expr} = {total}", f"product {factors} = {fmt(product)}"
 
 
+def excel_column(n: int) -> str:
+    out = ""
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        out = chr(65 + rem) + out
+    return out
+
+
+def read_board_bounds():
+    src = (REPO_ROOT / "vba-export" / "DigitBoard.bas").read_text(encoding="utf-8")
+    constants = {}
+    for name, value in re.findall(
+        r"^(?:Public|Private) Const (BOARD_SIZE|DIGIT_COLS|BOARD_ROWS|OP_COL|FIRST_DIGIT_COL|FIRST_BOARD_ROW)"
+        r" As Long = (\w+)\s*$", src, re.M
+    ):
+        constants[name] = int(value) if value.isdigit() else constants[value]
+    first_row = constants["FIRST_BOARD_ROW"]
+    first_col = constants["FIRST_DIGIT_COL"]
+    last_row = first_row + constants["BOARD_ROWS"] - 1
+    last_col = first_col + constants["DIGIT_COLS"] - 1
+    return first_row, first_col, last_row, last_col
+
+
+def check_board_workbook(bounds):
+    """Check the saved formatting of all four boards when openpyxl is installed."""
+    try:
+        import openpyxl
+    except ImportError:
+        print("Skipped workbook board checks: openpyxl is not installed.")
+        return
+    first_row, first_col, last_row, last_col = bounds
+    end = excel_column(last_col)
+    wb = openpyxl.load_workbook(REPO_ROOT / "amnro.xlsm", keep_vba=True)
+    try:
+        for i in range(1, 5):
+            ws = wb[f"Board {i}"]
+            assert [str(r) for r in ws.merged_cells.ranges] == [f"B1:{end}1"], ws.title
+            assert ws["B1"].value == f"Board {i}"
+            grid_style = ws.cell(first_row, first_col).style_id
+            for row in range(first_row, last_row + 1):
+                assert ws.row_dimensions[row].height == 67.5, (ws.title, row)
+                for col in range(2, last_col + 1):
+                    cell = ws.cell(row, col)
+                    if row > 32 or col > 32:
+                        assert cell.style_id == grid_style, (ws.title, row, col)
+                    else:
+                        assert cell.number_format == "@", (ws.title, row, col)
+            assert ws.row_dimensions[last_row + 1].height == 12
+            assert ws.cell(first_row, last_col + 1).fill.fgColor.rgb == "FFF3EFE8"
+            assert ws.cell(last_row + 1, first_col).fill.fgColor.rgb == "FFF3EFE8"
+            widths = {}
+            for dim in ws.column_dimensions.values():
+                for col in range(dim.min, dim.max + 1):
+                    widths[col] = dim.width
+            for col in range(2, last_col + 1):
+                assert abs(widths[col] - widths[first_col]) < 0.001, (ws.title, col)
+            assert widths[last_col + 1] < 5
+        menu = wb["Menu"]
+        address = f"{excel_column(first_col)}{first_row}:{end}{last_row}"
+        assert menu["C14"].value == f"Each board: {last_col-first_col+1}x{last_row-first_row+1} board ({address})"
+        for i, row in enumerate((4, 6, 8, 10), 1):
+            assert menu.cell(row, 3).hyperlink.location == f"'Board {i}'!C3"
+    finally:
+        wb.close()
+    print("Workbook board formatting checks passed.")
+
+
 def main() -> int:
     # 1. Core DRoot & negative-origin tests
     assert droot(0) == 0
@@ -375,6 +442,49 @@ def main() -> int:
     assert whole_arithmetic_line(["12345678901234567890", "100"])[1].endswith("= 1234567890123456789000")
     assert whole_arithmetic_line(["1.5", "2"]) == ("total 1.5 + 2 = 3.5", "product 1.5 * 2 = 3")
     print("Joined results and whole-number arithmetic reference checks passed.")
+
+    # 11. All four boards are 99 x 99; the reported sequence now fits.
+    bounds = read_board_bounds()
+    assert bounds == (3, 3, 101, 101), bounds
+    first_row, first_col, last_row, last_col = bounds
+    address = f"{excel_column(first_col)}{first_row}:{excel_column(last_col)}{last_row}"
+    assert address == "C3:CW101", address
+
+    def inside(r1, c1, r2, c2):
+        return first_row <= r1 <= r2 <= last_row and first_col <= c1 <= c2 <= last_col
+
+    assert inside(3, 3, 101, 101)
+    assert not inside(2, 3, 3, 3)
+    assert not inside(3, 2, 3, 3)
+    assert not inside(101, 3, 102, 3)
+    assert not inside(3, 101, 3, 102)
+
+    sequence = [str(14 + 14 * i) for i in range(14)]
+    assert sequence[0] == "14" and sequence[-1] == "196"
+    width = sum(len(v) for v in sequence)
+    gapped = width + len(sequence) - 1
+    assert width == 35 and gapped == 48
+    assert width > 30, "sequence did not fit the previous 30 x 30 board"
+    assert inside(3, 3, 3, 3 + width - 1)
+    assert excel_column(3 + width - 1) == "AK"
+    assert inside(last_row, first_col, last_row, first_col + gapped - 1)
+    assert inside(last_row - 13, last_col - 2, last_row, last_col)
+    assert not inside(3, last_col - 33, 3, last_col - 33 + width - 1)
+
+    board_src = (REPO_ROOT / "vba-export" / "DigitBoard.bas").read_text(encoding="utf-8")
+    assert "C3:AF32" not in board_src and "30x30" not in board_src
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "C3:AF32" not in readme and address in readme
+
+    # Filtering empty cells from a large selection preserves token boundaries.
+    large = [("", r, c) for r in range(3, 6) for c in range(3, 102)]
+    values = {(3, 3): "-", (3, 4): "1", (3, 5): "4", (3, 7): "2", (5, 100): "8", (5, 101): "9"}
+    large = [(values.get((r, c), ""), r, c) for _, r, c in large]
+    sparse = [cell for cell in large if cell[0].strip()]
+    assert tokenize_cells(large) == tokenize_cells(sparse)
+    assert [t for t, _ in tokenize_cells(sparse)] == ["-14", "2", "89"]
+    check_board_workbook(bounds)
+    print("99 x 99 board reference checks passed.")
 
     print("ALL REFERENCE CHECKS PASSED.")
     return 0

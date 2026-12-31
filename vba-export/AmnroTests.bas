@@ -146,6 +146,61 @@ Public Sub Test_StepFormulaAndValidation()
     AssertTrue IsArray(bigRes), "AddSteps supports 111 terms"
 End Sub
 
+' @xlide-test
+Public Sub Test_JoinDigits_GroupsAndSign()
+    Dim texts(1 To 9) As String
+    Dim rows(1 To 9) As Long
+    Dim cols(1 To 9) As Long
+    Dim joins(1 To 9) As Long
+    Dim toks() As String
+    Dim flags() As Boolean
+    Dim plain() As String
+    Dim plainCount As Long
+    Dim tokCount As Long
+
+    ' Row 3: 1 4 (joined group 1) gap 5 6 (not joined) gap - 1 4 (joined group 2)
+    texts(1) = "1": rows(1) = 3: cols(1) = 3: joins(1) = 1
+    texts(2) = "4": rows(2) = 3: cols(2) = 4: joins(2) = 1
+    texts(3) = "5": rows(3) = 3: cols(3) = 6
+    texts(4) = "6": rows(4) = 3: cols(4) = 7
+    texts(5) = "-": rows(5) = 3: cols(5) = 9
+    texts(6) = "1": rows(6) = 3: cols(6) = 10: joins(6) = 2
+    texts(7) = "4": rows(7) = 3: cols(7) = 11: joins(7) = 2
+    ' Row 4: 0 7 (joined group 3, leading zero kept)
+    texts(8) = "0": rows(8) = 4: cols(8) = 3: joins(8) = 3
+    texts(9) = "7": rows(9) = 4: cols(9) = 4: joins(9) = 3
+
+    AmnroModel.TokenizeCellsMarked texts, rows, cols, joins, True, 9, toks, flags, tokCount
+    AssertEq tokCount, 4, "joined tokCount"
+    AssertEq toks(1), "14", "joined 1,4 reads as 14"
+    AssertTrue flags(1), "14 flagged joined"
+    AssertEq toks(2), "56", "unjoined adjacent digits still one number"
+    AssertTrue Not flags(2), "56 not flagged joined"
+    AssertEq toks(3), "-14", "sign before joined group applies to whole number"
+    AssertTrue flags(3), "-14 flagged joined"
+    AssertEq toks(4), "07", "joined leading zero preserved"
+    AssertTrue flags(4), "07 flagged joined"
+    AssertEq AmnroModel.JoinedNumberText(toks, flags, tokCount), "14 (joined) 56 -14 (joined) 07 (joined)", "Facts joined text"
+
+    ' Same cells without join groups: identical tokens (Split digits changes only the look/flag)
+    AmnroModel.TokenizeCells texts, rows, cols, 9, plain, plainCount
+    AssertEq plainCount, tokCount, "plain tokCount"
+    AssertEq plain(1), "14", "plain 14"
+    AssertEq plain(3), "-14", "plain -14"
+End Sub
+
+' @xlide-test
+Public Sub Test_JoinDigits_Alignment()
+    AssertEq AmnroModel.JoinAlignFor(1, 2), "right", "2-cell left cell right-aligned"
+    AssertEq AmnroModel.JoinAlignFor(2, 2), "left", "2-cell right cell left-aligned"
+    AssertEq AmnroModel.JoinAlignFor(1, 3), "right", "3-cell first"
+    AssertEq AmnroModel.JoinAlignFor(2, 3), "center", "3-cell middle"
+    AssertEq AmnroModel.JoinAlignFor(3, 3), "left", "3-cell last"
+    AssertEq AmnroModel.JoinAlignFor(2, 4), "right", "4-cell second leans right"
+    AssertEq AmnroModel.JoinAlignFor(3, 4), "left", "4-cell third leans left"
+    AssertEq AmnroModel.JoinAlignFor(1, 1), "center", "single cell stays centered"
+End Sub
+
 Public Sub RunAllAmnroTests()
     Test_DRoot_Core
     Test_DRootSigned_NegativeOrigin
@@ -154,5 +209,7 @@ Public Sub RunAllAmnroTests()
     Test_BigIntAdditionAndOpposite
     Test_ModelFunctionsAndInvariants
     Test_StepFormulaAndValidation
+    Test_JoinDigits_GroupsAndSign
+    Test_JoinDigits_Alignment
     MsgBox "All AmnroTests passed.", vbInformation, "AmnroTests"
 End Sub

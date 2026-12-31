@@ -15,6 +15,7 @@ Private mTintCount As Long
 Private mStartSheet As String
 Private mStartAddr As String
 Private mOverlayOn As Boolean
+Private Const JOIN_SHEET As String = "_JoinGroups"
 Private Declare PtrSafe Function SetForegroundWindow Lib "user32" (ByVal hwnd As LongPtr) As Long
 Private Declare PtrSafe Function OpenClipboard Lib "user32" (ByVal hwnd As LongPtr) As Long
 Private Declare PtrSafe Function CloseClipboard Lib "user32" () As Long
@@ -528,6 +529,7 @@ Public Sub ShowSelectionRoot(ByVal ws As Worksheet, ByVal target As Range)
     Dim letterLine As String
     Dim letterLineFull As String
     Dim tokens() As String
+    Dim tokJoined() As Boolean
     Dim count As Long
     Dim rootValue As Long
     Dim digitSumLine As String
@@ -549,10 +551,11 @@ Public Sub ShowSelectionRoot(ByVal ws As Worksheet, ByVal target As Range)
     If mRootTint Or mLetterTint Then
         RestoreTint
     End If
+    PruneJoinGroups
 
     Set scan = Intersect(target, ws.UsedRange)
     If Not scan Is Nothing Then
-        CollectTokens scan, tokens, count
+        CollectTokensJoined scan, tokens, tokJoined, count
         If count > 0 Then
             digits = AbsDigitsTokens(tokens, count)
             digitSumLine = JoinDigits(digits, digitSum)
@@ -588,7 +591,7 @@ Public Sub ShowSelectionRoot(ByVal ws As Worksheet, ByVal target As Range)
 
             opposLine = OpposFacts(digits, rootValue)
             gaussLine = GaussSignedTokens(tokens, count)
-            numberText = NumberCopyTokens(tokens, count)
+            numberText = AmnroModel.JoinedNumberText(tokens, tokJoined, count)
             letterLine = LetterGridTokens(tokens, count, True)
             letterLineFull = LetterGridTokens(tokens, count, False)
         End If
@@ -1020,23 +1023,40 @@ Private Sub FlipCellText(ByVal cell As Range, ByVal raw As String)
 End Sub
 
 Private Sub CollectTokens(ByVal scan As Range, ByRef tokens() As String, ByRef count As Long)
+    Dim joinedFlags() As Boolean
+
+    CollectTokensJoined scan, tokens, joinedFlags, count
+End Sub
+
+' Tokenizer shared by Facts and Steps, with join-group flags for Facts.
+Private Sub CollectTokensJoined(ByVal scan As Range, ByRef tokens() As String, ByRef tokJoined() As Boolean, ByRef count As Long)
     Dim cells() As Range
     Dim cellCount As Long
     Dim cellTexts() As String
     Dim cellRows() As Long
     Dim cellCols() As Long
+    Dim cellJoin() As Long
     Dim usable As Long
     Dim i As Long
+    Dim hasJoins As Boolean
+    Dim gSheets() As String
+    Dim gRows() As Long
+    Dim gStart() As Long
+    Dim gEnd() As Long
+    Dim gCount As Long
 
     count = 0
     ReDim tokens(1 To 1)
+    ReDim tokJoined(1 To 1)
     If scan Is Nothing Then Exit Sub
     OrderedCells scan, cells, cellCount
     If cellCount < 1 Then Exit Sub
 
+    LoadJoinGroups gSheets, gRows, gStart, gEnd, gCount
     ReDim cellTexts(1 To cellCount)
     ReDim cellRows(1 To cellCount)
     ReDim cellCols(1 To cellCount)
+    ReDim cellJoin(1 To cellCount)
     usable = 0
     For i = 1 To cellCount
         If Not SkipMergeDuplicate(cells(i)) Then
@@ -1044,10 +1064,14 @@ Private Sub CollectTokens(ByVal scan As Range, ByRef tokens() As String, ByRef c
             cellTexts(usable) = CellDigits(cells(i))
             cellRows(usable) = cells(i).Row
             cellCols(usable) = cells(i).Column
+            If gCount > 0 Then
+                cellJoin(usable) = JoinGroupIdAt(gSheets, gRows, gStart, gEnd, gCount, cells(i).Worksheet.Name, cells(i).Row, cells(i).Column)
+                If cellJoin(usable) <> 0 Then hasJoins = True
+            End If
         End If
     Next i
     If usable < 1 Then Exit Sub
-    AmnroModel.TokenizeCells cellTexts, cellRows, cellCols, usable, tokens, count
+    AmnroModel.TokenizeCellsMarked cellTexts, cellRows, cellCols, cellJoin, hasJoins, usable, tokens, tokJoined, count
 End Sub
 
 Private Function SignedSumTokens(ByRef tokens() As String, ByVal count As Long, ByRef hasDecimal As Boolean, ByRef dblTotal As Double) As String
@@ -2145,6 +2169,8 @@ Public Sub InstallCellMenu()
     AddMenuButton menu, "Invert +/-", "DigitBoard.ToggleSign"
     AddMenuButton menu, "Opposite", "DigitBoard.ToggleOppos"
     AddMenuButton menu, "Reverse", "DigitBoard.ReverseDigits"
+    AddMenuButton menu, "Join digits", "DigitBoard.JoinSelectedDigits"
+    AddMenuButton menu, "Split digits", "DigitBoard.SplitSelectedDigits"
     AddMenuButton menu, "Rotate", "DigitBoard.RotateSelection"
     AddMenuButton menu, "Add x", "DigitBoard.RepeatAdd"
     AddMenuButton menu, "Times", "DigitBoard.StepMultiply"
@@ -3274,4 +3300,428 @@ Private Function WidthCharsForPoints(ByVal ws As Worksheet, ByVal targetPts As D
     scratch.ColumnWidth = hi
     WidthCharsForPoints = scratch.ColumnWidth
     scratch.ColumnWidth = 8.43
+End Function
+
+' =============================================================================
+' Join digits / Split digits
+' A joined group is 2+ adjacent single-digit cells in one board row. Each digit
+' stays in its own cell (no merged cells). The cells lean toward each other
+' (left cells right-aligned, right cells left-aligned) and the borders between
+' them are removed, so 1 and 4 read as 14 across the same cells.
+' Groups are stored on the very hidden sheet _JoinGroups (Sheet, Row, StartCol,
+' EndCol), so they survive save/reopen. Adjacent digits are already read as one
+' number by the tokenizer; the group marks that number as joined in Facts.
+' =============================================================================
+
+Public Sub JoinSelectedDigits()
+    Dim ws As Worksheet
+    Dim sel As Range
+    Dim r As Long
+    Dim c1 As Long
+    Dim c2 As Long
+    Dim c As Long
+    Dim gSheets() As String
+    Dim gRows() As Long
+    Dim gStart() As Long
+    Dim gEnd() As Long
+    Dim gCount As Long
+    Dim keepS() As String
+    Dim keepR() As Long
+    Dim keepA() As Long
+    Dim keepB() As Long
+    Dim keepCount As Long
+    Dim i As Long
+    Dim changed As Boolean
+    Dim eventsWere As Boolean
+    Dim problem As String
+
+    If TypeName(ActiveSheet) <> "Worksheet" Then Exit Sub
+    Set ws = ActiveSheet
+    If TypeName(Selection) <> "Range" Then Exit Sub
+    Set sel = Selection
+
+    If Not IsBoardSheet(ws) Then
+        problem = "Join digits works on Board 1 to Board 4."
+    ElseIf sel.Areas.Count > 1 Then
+        problem = "Select one block of adjacent cells in a single row."
+    ElseIf sel.Rows.Count <> 1 Or sel.Columns.Count < 2 Then
+        problem = "Select 2 or more adjacent cells in one row."
+    ElseIf sel.Row < FIRST_BOARD_ROW Or sel.Row > BoardMaxRow() _
+        Or sel.Column < FIRST_DIGIT_COL Or sel.Column + sel.Columns.Count - 1 > BoardMaxCol() Then
+        problem = "The selection must be inside the board (C3:AF32)."
+    Else
+        For c = sel.Column To sel.Column + sel.Columns.Count - 1
+            If Not IsSingleDigitCell(ws.Cells(sel.Row, c)) Then
+                problem = "Every selected cell must hold a single digit (0-9)."
+                Exit For
+            End If
+        Next c
+    End If
+    If Len(problem) > 0 Then
+        MsgBox problem, vbExclamation, "Join digits"
+        Exit Sub
+    End If
+
+    RestoreTint
+    r = sel.Row
+    c1 = sel.Column
+    c2 = sel.Column + sel.Columns.Count - 1
+
+    LoadJoinGroups gSheets, gRows, gStart, gEnd, gCount
+    ReDim keepS(1 To gCount + 1)
+    ReDim keepR(1 To gCount + 1)
+    ReDim keepA(1 To gCount + 1)
+    ReDim keepB(1 To gCount + 1)
+    ' Absorb existing groups on this row that touch or overlap the selection.
+    Do
+        changed = False
+        For i = 1 To gCount
+            If Len(gSheets(i)) > 0 Then
+                If StrComp(gSheets(i), ws.Name, vbTextCompare) = 0 And gRows(i) = r Then
+                    If gStart(i) <= c2 + 1 And gEnd(i) >= c1 - 1 Then
+                        If gStart(i) < c1 Then c1 = gStart(i)
+                        If gEnd(i) > c2 Then c2 = gEnd(i)
+                        gSheets(i) = ""
+                        changed = True
+                    End If
+                End If
+            End If
+        Next i
+    Loop While changed
+    For i = 1 To gCount
+        If Len(gSheets(i)) > 0 Then
+            keepCount = keepCount + 1
+            keepS(keepCount) = gSheets(i)
+            keepR(keepCount) = gRows(i)
+            keepA(keepCount) = gStart(i)
+            keepB(keepCount) = gEnd(i)
+        End If
+    Next i
+    keepCount = keepCount + 1
+    keepS(keepCount) = ws.Name
+    keepR(keepCount) = r
+    keepA(keepCount) = c1
+    keepB(keepCount) = c2
+
+    eventsWere = Application.EnableEvents
+    On Error GoTo Cleanup
+    Application.EnableEvents = False
+    SaveJoinGroups keepS, keepR, keepA, keepB, keepCount
+    ApplyJoinVisual ws, r, c1, c2
+    Application.EnableEvents = eventsWere
+    ShowSelectionRoot ws, Selection
+    ReturnFocusToSheet
+    Exit Sub
+Cleanup:
+    Application.EnableEvents = eventsWere
+End Sub
+
+Public Sub SplitSelectedDigits()
+    Dim ws As Worksheet
+    Dim sel As Range
+    Dim gSheets() As String
+    Dim gRows() As Long
+    Dim gStart() As Long
+    Dim gEnd() As Long
+    Dim gCount As Long
+    Dim keepS() As String
+    Dim keepR() As Long
+    Dim keepA() As Long
+    Dim keepB() As Long
+    Dim keepCount As Long
+    Dim i As Long
+    Dim hit As Boolean
+    Dim removed As Long
+    Dim eventsWere As Boolean
+    Dim selR1 As Long
+    Dim selR2 As Long
+    Dim selC1 As Long
+    Dim selC2 As Long
+
+    If TypeName(ActiveSheet) <> "Worksheet" Then Exit Sub
+    Set ws = ActiveSheet
+    If TypeName(Selection) <> "Range" Then Exit Sub
+    Set sel = Selection
+    If Not IsBoardSheet(ws) Then
+        MsgBox "Split digits works on Board 1 to Board 4.", vbExclamation, "Split digits"
+        Exit Sub
+    End If
+
+    RestoreTint
+    selR1 = sel.Row
+    selR2 = sel.Row + sel.Rows.Count - 1
+    selC1 = sel.Column
+    selC2 = sel.Column + sel.Columns.Count - 1
+
+    LoadJoinGroups gSheets, gRows, gStart, gEnd, gCount
+    ReDim keepS(1 To gCount + 1)
+    ReDim keepR(1 To gCount + 1)
+    ReDim keepA(1 To gCount + 1)
+    ReDim keepB(1 To gCount + 1)
+
+    eventsWere = Application.EnableEvents
+    On Error GoTo Cleanup
+    Application.EnableEvents = False
+    For i = 1 To gCount
+        hit = False
+        If StrComp(gSheets(i), ws.Name, vbTextCompare) = 0 Then
+            If gRows(i) >= selR1 And gRows(i) <= selR2 Then
+                If gStart(i) <= selC2 And gEnd(i) >= selC1 Then hit = True
+            End If
+        End If
+        If hit Then
+            RestoreJoinVisual ws, gRows(i), gStart(i), gEnd(i)
+            removed = removed + 1
+        Else
+            keepCount = keepCount + 1
+            keepS(keepCount) = gSheets(i)
+            keepR(keepCount) = gRows(i)
+            keepA(keepCount) = gStart(i)
+            keepB(keepCount) = gEnd(i)
+        End If
+    Next i
+    If removed > 0 Then SaveJoinGroups keepS, keepR, keepA, keepB, keepCount
+    Application.EnableEvents = eventsWere
+    If removed = 0 Then
+        SetStatusText "Split digits: no joined group in the selection"
+    End If
+    ShowSelectionRoot ws, Selection
+    ReturnFocusToSheet
+    Exit Sub
+Cleanup:
+    Application.EnableEvents = eventsWere
+End Sub
+
+Private Function IsSingleDigitCell(ByVal cell As Range) As Boolean
+    Dim t As String
+
+    If cell.MergeCells Then Exit Function
+    t = Trim$(CellDigits(cell))
+    If Len(t) <> 1 Then Exit Function
+    IsSingleDigitCell = (t >= "0" And t <= "9")
+End Function
+
+Private Function JoinSheet(ByVal createIfMissing As Boolean) As Worksheet
+    Dim ws As Worksheet
+
+    On Error Resume Next
+    Set ws = ThisWorkbook.Worksheets(JOIN_SHEET)
+    On Error GoTo 0
+    If ws Is Nothing And createIfMissing Then
+        Set ws = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+        ws.Name = JOIN_SHEET
+        ws.Range("A1").Value = "Sheet"
+        ws.Range("B1").Value = "Row"
+        ws.Range("C1").Value = "StartCol"
+        ws.Range("D1").Value = "EndCol"
+        ws.Visible = xlSheetVeryHidden
+    End If
+    Set JoinSheet = ws
+End Function
+
+Private Sub LoadJoinGroups(ByRef gSheets() As String, ByRef gRows() As Long, ByRef gStart() As Long, ByRef gEnd() As Long, ByRef gCount As Long)
+    Dim ws As Worksheet
+    Dim lastRow As Long
+    Dim r As Long
+    Dim n As Long
+
+    gCount = 0
+    ReDim gSheets(1 To 1)
+    ReDim gRows(1 To 1)
+    ReDim gStart(1 To 1)
+    ReDim gEnd(1 To 1)
+    Set ws = JoinSheet(False)
+    If ws Is Nothing Then Exit Sub
+    lastRow = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+    If lastRow < 2 Then Exit Sub
+    ReDim gSheets(1 To lastRow)
+    ReDim gRows(1 To lastRow)
+    ReDim gStart(1 To lastRow)
+    ReDim gEnd(1 To lastRow)
+    For r = 2 To lastRow
+        If Len(Trim$(CStr(ws.Cells(r, 1).Value))) > 0 And IsNumeric(ws.Cells(r, 2).Value) _
+            And IsNumeric(ws.Cells(r, 3).Value) And IsNumeric(ws.Cells(r, 4).Value) Then
+            n = n + 1
+            gSheets(n) = Trim$(CStr(ws.Cells(r, 1).Value))
+            gRows(n) = CLng(ws.Cells(r, 2).Value)
+            gStart(n) = CLng(ws.Cells(r, 3).Value)
+            gEnd(n) = CLng(ws.Cells(r, 4).Value)
+        End If
+    Next r
+    gCount = n
+End Sub
+
+Private Sub SaveJoinGroups(ByRef gSheets() As String, ByRef gRows() As Long, ByRef gStart() As Long, ByRef gEnd() As Long, ByVal gCount As Long)
+    Dim ws As Worksheet
+    Dim i As Long
+
+    Set ws = JoinSheet(gCount > 0)
+    If ws Is Nothing Then Exit Sub
+    ws.Cells.ClearContents
+    ws.Range("A1").Value = "Sheet"
+    ws.Range("B1").Value = "Row"
+    ws.Range("C1").Value = "StartCol"
+    ws.Range("D1").Value = "EndCol"
+    For i = 1 To gCount
+        ws.Cells(i + 1, 1).Value = gSheets(i)
+        ws.Cells(i + 1, 2).Value = gRows(i)
+        ws.Cells(i + 1, 3).Value = gStart(i)
+        ws.Cells(i + 1, 4).Value = gEnd(i)
+    Next i
+    If ws.Visible <> xlSheetVeryHidden Then ws.Visible = xlSheetVeryHidden
+End Sub
+
+Private Function JoinGroupIdAt(ByRef gSheets() As String, ByRef gRows() As Long, ByRef gStart() As Long, ByRef gEnd() As Long, ByVal gCount As Long, ByVal sheetName As String, ByVal r As Long, ByVal c As Long) As Long
+    Dim i As Long
+
+    For i = 1 To gCount
+        If gRows(i) = r And c >= gStart(i) And c <= gEnd(i) Then
+            If StrComp(gSheets(i), sheetName, vbTextCompare) = 0 Then
+                JoinGroupIdAt = i
+                Exit Function
+            End If
+        End If
+    Next i
+End Function
+
+Private Sub ApplyJoinVisual(ByVal ws As Worksheet, ByVal r As Long, ByVal c1 As Long, ByVal c2 As Long)
+    Dim n As Long
+    Dim i As Long
+    Dim cell As Range
+    Dim block As Range
+
+    n = c2 - c1 + 1
+    For i = 1 To n
+        Set cell = ws.Cells(r, c1 + i - 1)
+        cell.IndentLevel = 0
+        Select Case AmnroModel.JoinAlignFor(i, n)
+            Case "right"
+                cell.HorizontalAlignment = xlRight
+            Case "left"
+                cell.HorizontalAlignment = xlLeft
+            Case Else
+                cell.HorizontalAlignment = xlCenter
+        End Select
+        cell.VerticalAlignment = xlCenter
+    Next i
+    Set block = ws.Range(ws.Cells(r, c1), ws.Cells(r, c2))
+    If n > 1 Then block.Borders(xlInsideVertical).LineStyle = xlNone
+    OutlineBlock block, RGB(36, 52, 71)
+End Sub
+
+Private Sub RestoreJoinVisual(ByVal ws As Worksheet, ByVal r As Long, ByVal c1 As Long, ByVal c2 As Long)
+    Dim c As Long
+    Dim cell As Range
+    Dim edge As Variant
+    Dim k As Long
+
+    edge = Array(xlEdgeLeft, xlEdgeTop, xlEdgeRight, xlEdgeBottom)
+    For c = c1 To c2
+        Set cell = ws.Cells(r, c)
+        cell.HorizontalAlignment = xlCenter
+        cell.IndentLevel = 0
+        For k = LBound(edge) To UBound(edge)
+            With cell.Borders(edge(k))
+                .LineStyle = xlContinuous
+                .Weight = xlThin
+                .Color = RGB(196, 188, 176)
+            End With
+        Next k
+    Next c
+End Sub
+
+' Drop groups whose cells are no longer all single digits (cleared, overwritten,
+' rotated away) or whose sheet is gone, and restore the look of the remaining cells.
+Public Sub PruneJoinGroups()
+    Dim gSheets() As String
+    Dim gRows() As Long
+    Dim gStart() As Long
+    Dim gEnd() As Long
+    Dim gCount As Long
+    Dim keepS() As String
+    Dim keepR() As Long
+    Dim keepA() As Long
+    Dim keepB() As Long
+    Dim keepCount As Long
+    Dim i As Long
+    Dim c As Long
+    Dim ws As Worksheet
+    Dim valid As Boolean
+    Dim dropped As Boolean
+    Dim eventsWere As Boolean
+    Static busy As Boolean
+
+    If busy Then Exit Sub
+    LoadJoinGroups gSheets, gRows, gStart, gEnd, gCount
+    If gCount < 1 Then Exit Sub
+    ReDim keepS(1 To gCount)
+    ReDim keepR(1 To gCount)
+    ReDim keepA(1 To gCount)
+    ReDim keepB(1 To gCount)
+    For i = 1 To gCount
+        valid = False
+        Set ws = Nothing
+        On Error Resume Next
+        Set ws = ThisWorkbook.Worksheets(gSheets(i))
+        On Error GoTo 0
+        If Not ws Is Nothing Then
+            If IsBoardSheet(ws) And gEnd(i) > gStart(i) And gStart(i) >= FIRST_DIGIT_COL _
+                And gEnd(i) <= BoardMaxCol() And gRows(i) >= FIRST_BOARD_ROW And gRows(i) <= BoardMaxRow() Then
+                valid = True
+                For c = gStart(i) To gEnd(i)
+                    If Not IsSingleDigitCell(ws.Cells(gRows(i), c)) Then
+                        valid = False
+                        Exit For
+                    End If
+                Next c
+            End If
+        End If
+        If valid Then
+            keepCount = keepCount + 1
+            keepS(keepCount) = gSheets(i)
+            keepR(keepCount) = gRows(i)
+            keepA(keepCount) = gStart(i)
+            keepB(keepCount) = gEnd(i)
+        Else
+            dropped = True
+        End If
+    Next i
+    If Not dropped Then Exit Sub
+
+    busy = True
+    eventsWere = Application.EnableEvents
+    On Error GoTo Cleanup
+    Application.EnableEvents = False
+    For i = 1 To gCount
+        If Not GroupKept(gSheets(i), gRows(i), gStart(i), gEnd(i), keepS, keepR, keepA, keepB, keepCount) Then
+            Set ws = Nothing
+            On Error Resume Next
+            Set ws = ThisWorkbook.Worksheets(gSheets(i))
+            On Error GoTo Cleanup
+            If Not ws Is Nothing Then
+                If IsBoardSheet(ws) Then
+                    If gStart(i) >= 1 And gEnd(i) <= ws.Columns.Count And gRows(i) >= 1 And gEnd(i) >= gStart(i) Then
+                        RestoreJoinVisual ws, gRows(i), gStart(i), gEnd(i)
+                    End If
+                End If
+            End If
+        End If
+    Next i
+    SaveJoinGroups keepS, keepR, keepA, keepB, keepCount
+Cleanup:
+    Application.EnableEvents = eventsWere
+    busy = False
+End Sub
+
+Private Function GroupKept(ByVal s As String, ByVal r As Long, ByVal a As Long, ByVal b As Long, ByRef keepS() As String, ByRef keepR() As Long, ByRef keepA() As Long, ByRef keepB() As Long, ByVal keepCount As Long) As Boolean
+    Dim i As Long
+
+    For i = 1 To keepCount
+        If keepR(i) = r And keepA(i) = a And keepB(i) = b Then
+            If StrComp(keepS(i), s, vbTextCompare) = 0 Then
+                GroupKept = True
+                Exit Function
+            End If
+        End If
+    Next i
 End Function

@@ -698,53 +698,119 @@ Private Function IsSingleDotChar(ByVal s As String) As Boolean
 End Function
 
 Public Sub TokenizeCells(ByRef cellTexts() As String, ByRef cellRows() As Long, ByRef cellCols() As Long, ByVal cellCount As Long, ByRef tokTexts() As String, ByRef tokCount As Long)
+    Dim noJoins() As Long
+    Dim joinedFlags() As Boolean
+
+    TokenizeCellsMarked cellTexts, cellRows, cellCols, noJoins, False, cellCount, tokTexts, joinedFlags, tokCount
+End Sub
+
+' Same tokenizer, plus join groups ("Join digits").
+' cellJoin(i) is the join-group id of cell i (0 = not joined). Adjacent cells are
+' still read as one number exactly as before; a token is flagged in tokJoined()
+' when any of its cells belongs to a join group, so Facts can mark it "(joined)".
+' A standalone +/- cell directly before a joined group stays attached to it,
+' so "-" then joined 1,4 reads as -14 (joined).
+Public Sub TokenizeCellsMarked(ByRef cellTexts() As String, ByRef cellRows() As Long, ByRef cellCols() As Long, ByRef cellJoin() As Long, ByVal hasJoins As Boolean, ByVal cellCount As Long, ByRef tokTexts() As String, ByRef tokJoined() As Boolean, ByRef tokCount As Long)
     Dim i As Long
     Dim txt As String
     Dim run As String
     Dim runRow As Long
     Dim runCol As Long
+    Dim runJoined As Boolean
     Dim cap As Long
 
     tokCount = 0
     cap = 16
     ReDim tokTexts(1 To cap)
+    ReDim tokJoined(1 To cap)
     run = ""
     runRow = 0
     runCol = 0
+    runJoined = False
 
     For i = 1 To cellCount
         txt = Trim$(cellTexts(i))
         If Len(txt) = 0 Then
-            FlushToken run, tokTexts, tokCount, cap
+            FlushTokenJoined run, runJoined, tokTexts, tokJoined, tokCount, cap
             runRow = 0
             runCol = 0
         ElseIf IsSingleDigitChar(txt) Or IsSingleSignChar(txt) Or IsSingleDotChar(txt) Then
             If Len(run) > 0 Then
                 If cellRows(i) <> runRow Or cellCols(i) <> runCol + 1 Then
-                    FlushToken run, tokTexts, tokCount, cap
+                    FlushTokenJoined run, runJoined, tokTexts, tokJoined, tokCount, cap
                 ElseIf IsSingleSignChar(txt) Then
-                    FlushToken run, tokTexts, tokCount, cap
+                    FlushTokenJoined run, runJoined, tokTexts, tokJoined, tokCount, cap
                 ElseIf IsSingleDotChar(txt) And InStr(run, ".") > 0 Then
-                    FlushToken run, tokTexts, tokCount, cap
+                    FlushTokenJoined run, runJoined, tokTexts, tokJoined, tokCount, cap
                 End If
             End If
             run = run & txt
             runRow = cellRows(i)
             runCol = cellCols(i)
+            If hasJoins Then
+                If cellJoin(i) <> 0 Then runJoined = True
+            End If
         Else
-            FlushToken run, tokTexts, tokCount, cap
+            FlushTokenJoined run, runJoined, tokTexts, tokJoined, tokCount, cap
             runRow = 0
             runCol = 0
             If IsSignedNumberString(txt) Then
                 AppendToken txt, tokTexts, tokCount, cap
+                If tokCount > UBound(tokJoined) Then ReDim Preserve tokJoined(1 To tokCount)
+                tokJoined(tokCount) = False
             End If
         End If
     Next i
-    FlushToken run, tokTexts, tokCount, cap
+    FlushTokenJoined run, runJoined, tokTexts, tokJoined, tokCount, cap
     If tokCount > 0 Then
         ReDim Preserve tokTexts(1 To tokCount)
+        ReDim Preserve tokJoined(1 To tokCount)
     End If
 End Sub
+
+Private Sub FlushTokenJoined(ByRef run As String, ByRef runJoined As Boolean, ByRef tokTexts() As String, ByRef tokJoined() As Boolean, ByRef tokCount As Long, ByRef cap As Long)
+    If Len(run) > 0 Then
+        If IsSignedNumberString(run) Then
+            AppendToken run, tokTexts, tokCount, cap
+            If tokCount > UBound(tokJoined) Then ReDim Preserve tokJoined(1 To tokCount)
+            tokJoined(tokCount) = runJoined
+        End If
+    End If
+    run = ""
+    runJoined = False
+End Sub
+
+' Facts text for the number line: joined tokens are marked "(joined)".
+Public Function JoinedNumberText(ByRef tokTexts() As String, ByRef tokJoined() As Boolean, ByVal tokCount As Long) As String
+    Dim i As Long
+    Dim outStr As String
+
+    For i = 1 To tokCount
+        If i > 1 Then outStr = outStr & " "
+        outStr = outStr & tokTexts(i)
+        If tokJoined(i) Then outStr = outStr & " (joined)"
+    Next i
+    JoinedNumberText = outStr
+End Function
+
+' Horizontal alignment for cell pos (1-based) of an n-cell joined group.
+' Returns "right", "center" or "left": the outer cells lean toward the middle so
+' the digits read as one number (1 and 4 -> 14) across the same cells.
+Public Function JoinAlignFor(ByVal pos As Long, ByVal n As Long) As String
+    If n < 2 Or pos < 1 Or pos > n Then
+        JoinAlignFor = "center"
+    ElseIf pos = 1 Then
+        JoinAlignFor = "right"
+    ElseIf pos = n Then
+        JoinAlignFor = "left"
+    ElseIf n Mod 2 = 1 And pos = (n + 1) \ 2 Then
+        JoinAlignFor = "center"
+    ElseIf pos <= n \ 2 Then
+        JoinAlignFor = "right"
+    Else
+        JoinAlignFor = "left"
+    End If
+End Function
 
 Private Sub FlushToken(ByRef run As String, ByRef tokTexts() As String, ByRef tokCount As Long, ByRef cap As Long)
     If Len(run) = 0 Then Exit Sub

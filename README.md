@@ -47,6 +47,8 @@ formatted as 99 x 99 in this workbook. If an older copy still shows the previous
 run `ExpandGrid`: it formats the larger area and extends enabled Colors rules while
 keeping existing contents. `SetupBoards` also creates the larger boards but clears them.
 
+The leftmost square of the visible grid is operator column `B`, which looks like the digit squares. If Steps is written while a cell in `B3:B101` is selected, the sequence starts in column `C` of the same row and the operator cell is left unchanged. Selecting `C` or a later digit column starts writing in the selected cell.
+
 Writing 14 and adding 14, for 14 steps, now fits: the 14 values from 14 to 196 use
 35 cells (C3:AK3 when starting at C3), or 48 cells with gaps between the values.
 

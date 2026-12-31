@@ -135,6 +135,8 @@ def tokenize_cells(cells, joins=None):
         run = ""
         run_joined = False
 
+    previous_digit_join = None
+    previous_was_digit = False
     for (text, row, col), jid in zip(cells, joins):
         txt = text.strip()
         if not txt:
@@ -148,6 +150,8 @@ def tokenize_cells(cells, joins=None):
                     flush()
                 elif txt == "." and "." in run:
                     flush()
+                elif _is_digit(txt) and previous_was_digit and previous_digit_join != jid:
+                    flush()
             run += txt
             run_row, run_col = row, col
             if jid:
@@ -157,6 +161,8 @@ def tokenize_cells(cells, joins=None):
             run_row = run_col = 0
             if _is_signed_number(txt):
                 out.append((txt, False))
+        previous_was_digit = _is_digit(txt)
+        previous_digit_join = jid
     flush()
     return out
 
@@ -204,6 +210,27 @@ def expand_joined_coordinates(selected, groups):
             out.add((row, start - 1))
         out.update((row, col) for col in range(start, end + 1))
     return sorted(out)
+
+
+def whole_arithmetic_line(tokens):
+    from decimal import Decimal
+    from functools import reduce
+
+    values = [Decimal(t) for t in tokens]
+    def fmt(v):
+        return format(v.normalize(), "f") if v else "0"
+    total = fmt(sum(values, Decimal(0)))
+    if len(tokens) == 1:
+        return f"total = {total}", ""
+    expr = tokens[0]
+    for t in tokens[1:]:
+        if t.startswith("-"):
+            expr += " - " + t[1:]
+        else:
+            expr += " + " + (t[1:] if t.startswith("+") else t)
+    product = reduce(lambda x, y: x * y, values, Decimal(1))
+    factors = " * ".join(f"({t})" if t[:1] in "+-" else t for t in tokens)
+    return f"total {expr} = {total}", f"product {factors} = {fmt(product)}"
 
 
 def main() -> int:
@@ -333,6 +360,21 @@ def main() -> int:
     assert selected_join_facts([(3, 6)], "9") == ("24 (joined)", 24)
     assert selected_join_facts([(3, 8)], "-") == ("8", 8)
     print("Joined partial-selection reference checks passed.")
+
+    # 10. Generated joined results remain distinct; Facts totals whole numbers.
+    adjacent = [(ch, 3, 3 + i) for i, ch in enumerate("1212")]
+    toks = tokenize_cells(adjacent, [1, 1, 2, 2])
+    assert toks == [("12", True), ("12", True)], toks
+    assert whole_arithmetic_line([t for t, _ in toks]) == ("total 12 + 12 = 24", "product 12 * 12 = 144")
+    mixed = [(ch, 3, 3 + i) for i, ch in enumerate("-12.5" + "112" + "7")]
+    toks = tokenize_cells(mixed, [0, 1, 1, 0, 0, 2, 2, 2, 0])
+    assert [t for t, _ in toks] == ["-12.5", "112", "7"], toks
+    assert whole_arithmetic_line(["-12", "112"]) == ("total -12 + 112 = 100", "product (-12) * 112 = -1344")
+    assert whole_arithmetic_line(["112", "-112"])[0] == "total 112 - 112 = 0"
+    assert whole_arithmetic_line(["112"]) == ("total = 112", "")
+    assert whole_arithmetic_line(["12345678901234567890", "100"])[1].endswith("= 1234567890123456789000")
+    assert whole_arithmetic_line(["1.5", "2"]) == ("total 1.5 + 2 = 3.5", "product 1.5 * 2 = 3")
+    print("Joined results and whole-number arithmetic reference checks passed.")
 
     print("ALL REFERENCE CHECKS PASSED.")
     return 0

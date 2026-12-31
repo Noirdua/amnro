@@ -295,6 +295,75 @@ Public Sub Test_JoinDigits_PartialSelectionReadsWholeGroup()
     AssertEq total, "8", "unjoined signed sum"
 End Sub
 
+Private Sub TokenizeTestChars(ByVal raw As String, ByRef toks() As String, ByRef flags() As Boolean, ByRef tokCount As Long)
+    ' Characters after "|" start a new joined group; "#" ends joined text.
+    ' Example: "12|12" -> two adjacent joined numbers.
+    Dim parts() As String
+    Dim texts() As String
+    Dim rows() As Long
+    Dim cols() As Long
+    Dim joins() As Long
+    Dim n As Long
+    Dim g As Long
+    Dim i As Long
+
+    parts = Split(raw, "|")
+    ReDim texts(1 To Len(raw))
+    ReDim rows(1 To Len(raw))
+    ReDim cols(1 To Len(raw))
+    ReDim joins(1 To Len(raw))
+    For g = LBound(parts) To UBound(parts)
+        For i = 1 To Len(parts(g))
+            n = n + 1
+            texts(n) = Mid$(parts(g), i, 1)
+            rows(n) = 3
+            cols(n) = n + 2
+            joins(n) = g - LBound(parts) + 1
+        Next i
+    Next g
+    AmnroModel.TokenizeCellsMarked texts, rows, cols, joins, True, n, toks, flags, tokCount
+End Sub
+
+' @xlide-test
+Public Sub Test_JoinedResults_WholeSumAndProduct()
+    Dim toks() As String
+    Dim flags() As Boolean
+    Dim n As Long
+    Dim prodLine As String
+    Dim vals(1 To 2) As String
+
+    TokenizeTestChars "12|12", toks, flags, n
+    AssertEq n, 2, "adjacent joined results stay separate"
+    AssertEq toks(1), "12", "first joined result"
+    AssertEq toks(2), "12", "second joined result"
+    AssertEq AmnroModel.WholeSum(toks, n), "24", "12 + 12 = 24"
+    AssertEq AmnroModel.WholeProduct(toks, n), "144", "12 * 12 = 144"
+    AssertEq AmnroModel.WholeArithmeticLine(toks, n, prodLine), "total 12 + 12 = 24", "Facts whole total"
+    AssertEq prodLine, "product 12 * 12 = 144", "Facts whole product"
+
+    TokenizeTestChars "-12|112|1.25", toks, flags, n
+    AssertEq n, 3, "signed and decimal joined results"
+    AssertEq toks(1), "-12", "sign remains attached"
+    AssertEq toks(3), "1.25", "decimal remains one number"
+
+    vals(1) = "-12": vals(2) = "112"
+    AssertEq AmnroModel.WholeArithmeticLine(vals, 2, prodLine), "total -12 + 112 = 100", "negative operand total"
+    AssertEq prodLine, "product (-12) * 112 = -1344", "negative operand product"
+    vals(1) = "112": vals(2) = "-112"
+    AssertEq AmnroModel.WholeArithmeticLine(vals, 2, prodLine), "total 112 - 112 = 0", "subtract negative operand"
+    vals(1) = "12345678901234567890": vals(2) = "100"
+    AssertEq AmnroModel.WholeProduct(vals, 2), "1234567890123456789000", "big product"
+    vals(1) = "0": vals(2) = "-5"
+    AssertEq AmnroModel.WholeProduct(vals, 2), "0", "zero product"
+    vals(1) = "1.5": vals(2) = "2"
+    AssertEq AmnroModel.WholeSum(vals, 2), CStr(3.5), "decimal sum"
+    AssertEq AmnroModel.WholeProduct(vals, 2), "3", "decimal product"
+
+    TokenizeTestChars "112", toks, flags, n
+    AssertEq AmnroModel.WholeArithmeticLine(toks, n, prodLine), "total = 112", "single joined number"
+    AssertEq prodLine, "", "single number has no product"
+End Sub
+
 Public Sub RunAllAmnroTests()
     Test_DRoot_Core
     Test_DRootSigned_NegativeOrigin
@@ -306,5 +375,6 @@ Public Sub RunAllAmnroTests()
     Test_JoinDigits_GroupsAndSign
     Test_JoinDigits_Alignment
     Test_JoinDigits_PartialSelectionReadsWholeGroup
+    Test_JoinedResults_WholeSumAndProduct
     MsgBox "All AmnroTests passed.", vbInformation, "AmnroTests"
 End Sub

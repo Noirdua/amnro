@@ -742,6 +742,15 @@ Public Sub TokenizeCellsMarked(ByRef cellTexts() As String, ByRef cellRows() As 
                     FlushTokenJoined run, runJoined, tokTexts, tokJoined, tokCount, cap
                 ElseIf IsSingleDotChar(txt) And InStr(run, ".") > 0 Then
                     FlushTokenJoined run, runJoined, tokTexts, tokJoined, tokCount, cap
+                ElseIf hasJoins And i > 1 Then
+                    ' Separate joined numbers remain separate even when written side by side.
+                    If IsSingleDigitChar(txt) Then
+                        If IsSingleDigitChar(Trim$(cellTexts(i - 1))) Then
+                            If cellJoin(i) <> cellJoin(i - 1) Then
+                                FlushTokenJoined run, runJoined, tokTexts, tokJoined, tokCount, cap
+                            End If
+                        End If
+                    End If
                 End If
             End If
             run = run & txt
@@ -899,6 +908,138 @@ Private Sub SortCoordinates(ByRef rows() As Long, ByRef cols() As Long, ByVal n 
         gap = gap \ 2
     Loop
 End Sub
+
+' Whole-number arithmetic for Facts when joined numbers are selected.
+Public Function WholeSum(ByRef toks() As String, ByVal n As Long) As String
+    Dim i As Long
+    Dim total As String
+    Dim dbl As Double
+    Dim hasDec As Boolean
+
+    total = "0"
+    For i = 1 To n
+        If InStr(toks(i), ".") > 0 Then hasDec = True
+    Next i
+    For i = 1 To n
+        If hasDec Then
+            dbl = dbl + Val(toks(i))
+        Else
+            total = AddBigIntStrings(total, toks(i))
+        End If
+    Next i
+    If hasDec Then
+        WholeSum = CStr(dbl)
+    Else
+        WholeSum = total
+    End If
+End Function
+
+Private Function MultiplySignedInts(ByVal aRaw As String, ByVal bRaw As String) As String
+    Dim a As String
+    Dim b As String
+    Dim digits() As Long
+    Dim i As Long
+    Dim j As Long
+    Dim carry As Long
+    Dim v As Long
+    Dim outStr As String
+    Dim negative As Boolean
+
+    a = ExtractUnsignedDigits(aRaw)
+    b = ExtractUnsignedDigits(bRaw)
+    If Len(a) = 0 Then a = "0"
+    If Len(b) = 0 Then b = "0"
+    ReDim digits(0 To Len(a) + Len(b) - 1)
+    For i = 1 To Len(a)
+        carry = 0
+        For j = 1 To Len(b)
+            v = digits(i + j - 2) + (Asc(Mid$(a, Len(a) - i + 1, 1)) - 48) * (Asc(Mid$(b, Len(b) - j + 1, 1)) - 48) + carry
+            digits(i + j - 2) = v Mod 10
+            carry = v \ 10
+        Next j
+        v = i + Len(b) - 1
+        Do While carry > 0
+            carry = carry + digits(v)
+            digits(v) = carry Mod 10
+            carry = carry \ 10
+            v = v + 1
+        Loop
+    Next i
+    For i = UBound(digits) To 0 Step -1
+        outStr = outStr & CStr(digits(i))
+    Next i
+    outStr = StripLeadingZeros(outStr)
+    negative = ((Left$(Trim$(aRaw), 1) = "-") Xor (Left$(Trim$(bRaw), 1) = "-"))
+    If negative And outStr <> "0" Then outStr = "-" & outStr
+    MultiplySignedInts = outStr
+End Function
+
+Public Function WholeProduct(ByRef toks() As String, ByVal n As Long) As String
+    Dim i As Long
+    Dim total As String
+    Dim dbl As Double
+    Dim hasDec As Boolean
+
+    If n < 1 Then Exit Function
+    For i = 1 To n
+        If InStr(toks(i), ".") > 0 Then hasDec = True
+    Next i
+    total = "1"
+    dbl = 1#
+    For i = 1 To n
+        If hasDec Then
+            dbl = dbl * Val(toks(i))
+        Else
+            total = MultiplySignedInts(total, toks(i))
+        End If
+    Next i
+    If hasDec Then
+        WholeProduct = CStr(dbl)
+    Else
+        WholeProduct = total
+    End If
+End Function
+
+Public Function WholeArithmeticLine(ByRef toks() As String, ByVal n As Long, ByRef productLine As String) As String
+    Dim i As Long
+    Dim sumExpr As String
+    Dim prodExpr As String
+    Dim term As String
+    Dim pterm As String
+    Dim total As String
+
+    productLine = ""
+    If n < 1 Then Exit Function
+    total = WholeSum(toks, n)
+    If n = 1 Then
+        WholeArithmeticLine = "total = " & total
+        Exit Function
+    End If
+    For i = 1 To n
+        If i <= 8 Then
+            term = toks(i)
+            pterm = term
+            If Left$(term, 1) = "+" Or Left$(term, 1) = "-" Then pterm = "(" & term & ")"
+            If i = 1 Then
+                sumExpr = term
+                prodExpr = pterm
+            Else
+                If Left$(term, 1) = "-" Then
+                    sumExpr = sumExpr & " - " & Mid$(term, 2)
+                Else
+                    If Left$(term, 1) = "+" Then term = Mid$(term, 2)
+                    sumExpr = sumExpr & " + " & term
+                End If
+                prodExpr = prodExpr & " * " & pterm
+            End If
+        ElseIf i = 9 Then
+            sumExpr = sumExpr & " + ..."
+            prodExpr = prodExpr & " * ..."
+        End If
+    Next i
+    WholeArithmeticLine = "total " & sumExpr & " = " & total
+    productLine = "product " & prodExpr & " = " & WholeProduct(toks, n)
+End Function
 
 ' Facts text for the number line: joined tokens are marked "(joined)".
 Public Function JoinedNumberText(ByRef tokTexts() As String, ByRef tokJoined() As Boolean, ByVal tokCount As Long) As String

@@ -16,6 +16,8 @@ Private mStartSheet As String
 Private mStartAddr As String
 Private mOverlayOn As Boolean
 Private Const JOIN_SHEET As String = "_JoinGroups"
+Private mJoinBatchOn As Boolean
+Private mJoinBatch As Collection
 Private Declare PtrSafe Function SetForegroundWindow Lib "user32" (ByVal hwnd As LongPtr) As Long
 Private Declare PtrSafe Function OpenClipboard Lib "user32" (ByVal hwnd As LongPtr) As Long
 Private Declare PtrSafe Function CloseClipboard Lib "user32" () As Long
@@ -533,6 +535,10 @@ Public Sub ShowSelectionRoot(ByVal ws As Worksheet, ByVal target As Range)
     Dim count As Long
     Dim rootValue As Long
     Dim digitSumLine As String
+    Dim factIndex As Long
+    Dim hasJoined As Boolean
+    Dim wholeTotal As String
+    Dim productLine As String
 
     If ws Is Nothing Then Exit Sub
     If target Is Nothing Then Exit Sub
@@ -562,8 +568,38 @@ Public Sub ShowSelectionRoot(ByVal ws As Worksheet, ByVal target As Range)
             digits = AbsDigitsTokens(tokens, count)
             digitSumLine = JoinDigits(digits, digitSum)
             signedSumStr = SignedSumTokens(tokens, count, hasDecimal, signedSumDbl)
+            For factIndex = 1 To count
+                If tokJoined(factIndex) Then hasJoined = True
+            Next factIndex
 
-            If hasDecimal Then
+            If hasJoined Then
+                wholeTotal = AmnroModel.WholeSum(tokens, count)
+                sumLine = AmnroModel.WholeArithmeticLine(tokens, count, productLine)
+                If Len(productLine) > 0 Then sumLine = sumLine & " | " & productLine
+                sumLine = sumLine & " | digit sum " & digitSumLine
+                If AmnroModel.IsSignedIntString(wholeTotal) Then
+                    If Left$(wholeTotal, 1) = "-" Then
+                        rootValue = CLng(AmnroModel.DRootSigned(wholeTotal))
+                        rootText = CStr(AmnroModel.DRootSignedText(wholeTotal))
+                    Else
+                        rootValue = CLng(AmnroModel.DRoot(wholeTotal))
+                        rootText = CStr(rootValue)
+                    End If
+                ElseIf digitSum >= 0 Then
+                    rootValue = CLng(AmnroModel.DRoot(digitSum))
+                    rootText = CStr(rootValue)
+                End If
+                If AmnroModel.IsSignedIntString(wholeTotal) Then
+                    If Left$(wholeTotal, 1) <> "-" Then
+                        ' Keep the existing digit reduction as secondary information.
+                        If digitSum > 9 Then steps = "digit reduction" & vbCrLf & ReductionSteps(digitSum)
+                    ElseIf digitSum > 9 Then
+                        steps = "digit reduction" & vbCrLf & ReductionSteps(digitSum)
+                    End If
+                ElseIf digitSum > 9 Then
+                    steps = "digit reduction" & vbCrLf & ReductionSteps(digitSum)
+                End If
+            ElseIf hasDecimal Then
                 sumLine = "digits " & digitSumLine & " | signed " & CStr(signedSumDbl)
                 If digitSum > 9 Then steps = ReductionSteps(digitSum)
                 If signedSumDbl < 0 And AmnroModel.IsWholeNumber(signedSumDbl) Then
@@ -679,6 +715,31 @@ Private Function ShortStatus(ByVal numberText As String, ByVal sumLine As String
     Dim mark As Long
 
     textValue = "root " & rootText
+    If Left$(sumLine, 6) = "total " Then
+        mark = InStr(sumLine, "=")
+        If mark > 0 Then
+            shown = Mid$(sumLine, mark + 1)
+            mark = InStr(shown, "|")
+            If mark > 0 Then shown = Left$(shown, mark - 1)
+            shown = Trim$(shown)
+            textValue = AppendBar("total " & shown, "root " & rootText)
+            mark = InStr(sumLine, "| product ")
+            If mark > 0 Then
+                shown = Mid$(sumLine, mark + 2)
+                mark = InStr(shown, "|")
+                If mark > 0 Then shown = Left$(shown, mark - 1)
+                mark = InStrRev(shown, "=")
+                If mark > 0 Then textValue = AppendBar(textValue, "product " & Trim$(Mid$(shown, mark + 1)))
+            End If
+        End If
+        If Len(numberText) > 0 Then
+            shown = numberText
+            If Len(shown) > 40 Then shown = Left$(shown, 40) & "..."
+            textValue = AppendBar(textValue, "number " & shown)
+        End If
+        ShortStatus = textValue
+        Exit Function
+    End If
     mark = InStrRev(sumLine, "=")
     If mark > 0 Then
         textValue = AppendBar("sum " & Trim$(mid$(sumLine, mark + 1)), textValue)
@@ -2026,11 +2087,13 @@ Private Sub WriteRuns(ByVal ws As Worksheet, ByVal startRow As Long, ByVal start
     squareChars = ws.Columns(FIRST_DIGIT_COL).ColumnWidth
     rowIndex = startRow
     col = startCol
+    BeginJoinBatch
     For index = 1 To textCount
         width = Len(texts(index))
         If wantDown Then
             If wantStack Then
                 PlaceDown ws, rowIndex, col, texts(index), squareChars, pts
+                QueueVerticalOverwrite ws, rowIndex, col, texts(index)
                 rowIndex = rowIndex + width
             Else
                 PlaceAcross ws, rowIndex, col, texts(index), squareChars, pts
@@ -2044,6 +2107,7 @@ Private Sub WriteRuns(ByVal ws As Worksheet, ByVal startRow As Long, ByVal start
         End If
     Next index
 Cleanup:
+    EndJoinBatch ws
     Application.EnableEvents = eventsWere
     Application.ScreenUpdating = screenWere
 End Sub
@@ -2133,8 +2197,10 @@ Public Sub RotateSelection()
     On Error GoTo Cleanup
     Application.EnableEvents = False
     Application.ScreenUpdating = False
+    BeginJoinBatch
 
     For index = 1 To count
+        RegisterWrittenNumber ws, pivot.Row + relRows(index), pivot.Column + relCols(index), ""
         StyleEmptySquare ws.Cells(pivot.Row + relRows(index), pivot.Column + relCols(index))
     Next index
 
@@ -2152,6 +2218,7 @@ Public Sub RotateSelection()
                 Set destCell = ws.Cells(newRow, newCol)
                 destCell.Formula = texts(index)
                 FormatResult destCell
+                RegisterWrittenNumber ws, newRow, newCol, ""
             Else
                 PlaceToken ws, newRow, newCol, texts(index), RGB(255, 248, 230), RGB(INK_R, INK_G, INK_B), RGB(36, 52, 71)
             End If
@@ -2163,6 +2230,10 @@ Public Sub RotateSelection()
             OutlineBlock .Cells, RGB(36, 52, 71)
         End With
     End If
+    EndJoinBatch ws
+    If minRow = maxRow And maxCol > minCol Then
+        JoinHorizontalRuns ws, ws.Range(ws.Cells(minRow, minCol), ws.Cells(maxRow, maxCol))
+    End If
     ws.Range(ws.Cells(minRow, minCol), ws.Cells(maxRow, maxCol)).Select
     Application.EnableEvents = eventsWere
     Application.ScreenUpdating = screenWere
@@ -2170,6 +2241,7 @@ Public Sub RotateSelection()
     ReturnFocusToSheet
     Exit Sub
 Cleanup:
+    EndJoinBatch ws
     Application.EnableEvents = eventsWere
     Application.ScreenUpdating = screenWere
 End Sub
@@ -2312,6 +2384,8 @@ Public Sub InstallCellMenu()
     AddMenuButton menu, "Rotate", "DigitBoard.RotateSelection"
     AddMenuButton menu, "Add x", "DigitBoard.RepeatAdd"
     AddMenuButton menu, "Times", "DigitBoard.StepMultiply"
+    AddMenuButton menu, "Write sum below", "DigitBoard.WriteSelectedSum"
+    AddMenuButton menu, "Write product below", "DigitBoard.WriteSelectedProduct"
     AddMenuButton menu, "Clear", "DigitBoard.ClearSelected"
     AddMenuButton menu, "Drop digit", "DigitBoard.ShowDropForm"
     Set copyMenu = menu.Controls.Add(Type:=10, Temporary:=True)
@@ -3337,6 +3411,7 @@ Private Sub PlaceToken(ByVal ws As Worksheet, ByVal SheetRow As Long, ByVal star
     Set block = ws.Range(ws.cells(SheetRow, startCol), ws.cells(SheetRow, startCol + Len(textValue) - 1))
     block.Borders.LineStyle = xlNone
     OutlineBlock block, edgeColor
+    RegisterWrittenNumber ws, SheetRow, startCol, textValue
 End Sub
 
 Private Sub OutlineBlock(ByVal block As Range, ByVal edgeColor As Long)
@@ -3546,8 +3621,10 @@ Public Sub JoinSelectedDigits()
     Application.EnableEvents = False
     SaveJoinGroups keepS, keepR, keepA, keepB, keepCount
     ApplyJoinVisual ws, r, c1, c2
+    ws.Activate
+    sel.Select
     Application.EnableEvents = eventsWere
-    ShowSelectionRoot ws, Selection
+    ShowSelectionRoot ws, sel
     ReturnFocusToSheet
     Exit Sub
 Cleanup:
@@ -3641,11 +3718,28 @@ End Function
 
 Private Function JoinSheet(ByVal createIfMissing As Boolean) As Worksheet
     Dim ws As Worksheet
+    Dim previousSheet As Object
+    Dim previousBook As Workbook
+    Dim previousSelection As Range
+    Dim eventsWere As Boolean
+    Dim screenWere As Boolean
+    Dim errNumber As Long
+    Dim errText As String
 
     On Error Resume Next
     Set ws = ThisWorkbook.Worksheets(JOIN_SHEET)
     On Error GoTo 0
     If ws Is Nothing And createIfMissing Then
+        ' Adding a sheet activates it. Remember where the user was and return there
+        ' after hiding the storage sheet, otherwise Excel moves to a neighbouring sheet.
+        Set previousBook = ActiveWorkbook
+        Set previousSheet = ActiveSheet
+        If TypeName(Selection) = "Range" Then Set previousSelection = Selection
+        eventsWere = Application.EnableEvents
+        screenWere = Application.ScreenUpdating
+        On Error GoTo Failed
+        Application.EnableEvents = False
+        Application.ScreenUpdating = False
         Set ws = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
         ws.Name = JOIN_SHEET
         ws.Range("A1").Value = "Sheet"
@@ -3653,6 +3747,23 @@ Private Function JoinSheet(ByVal createIfMissing As Boolean) As Worksheet
         ws.Range("C1").Value = "StartCol"
         ws.Range("D1").Value = "EndCol"
         ws.Visible = xlSheetVeryHidden
+        GoTo Finish
+Failed:
+        errNumber = Err.Number
+        errText = Err.Description
+Finish:
+        On Error Resume Next
+        If Not previousSheet Is Nothing Then previousSheet.Activate
+        If Not previousSelection Is Nothing Then
+            If ActiveSheet Is previousSelection.Worksheet Then previousSelection.Select
+        End If
+        If Not previousBook Is Nothing Then
+            If Not ActiveWorkbook Is previousBook Then previousBook.Activate
+        End If
+        Application.EnableEvents = eventsWere
+        Application.ScreenUpdating = screenWere
+        On Error GoTo 0
+        If errNumber <> 0 Then Err.Raise errNumber, "DigitBoard.JoinSheet", errText
     End If
     Set JoinSheet = ws
 End Function
@@ -3980,3 +4091,346 @@ Private Sub RestoreJoinVisualState(ByVal ws As Worksheet, ByVal state As String)
         End If
     Next i
 End Sub
+
+' =============================================================================
+' Automatically join multi-digit numbers written to a board
+' =============================================================================
+Private Sub BeginJoinBatch()
+    Set mJoinBatch = New Collection
+    mJoinBatchOn = True
+End Sub
+
+Private Sub EndJoinBatch(ByVal ws As Worksheet)
+    Dim pending As Collection
+
+    If Not mJoinBatchOn Then Exit Sub
+    Set pending = mJoinBatch
+    mJoinBatchOn = False
+    Set mJoinBatch = Nothing
+    If Not ws Is Nothing Then
+        If Not pending Is Nothing Then
+            If pending.Count > 0 Then ApplyWrittenJoins ws, pending
+        End If
+    End If
+End Sub
+
+Private Sub RegisterWrittenNumber(ByVal ws As Worksheet, ByVal r As Long, ByVal startCol As Long, ByVal textValue As String)
+    Dim pending As Collection
+
+    If Not IsBoardSheet(ws) Then Exit Sub
+    If Not ws.Parent Is ThisWorkbook Then Exit Sub
+    If mJoinBatchOn Then
+        mJoinBatch.Add CStr(r) & "|" & CStr(startCol) & "|" & textValue
+        Exit Sub
+    End If
+    Set pending = New Collection
+    pending.Add CStr(r) & "|" & CStr(startCol) & "|" & textValue
+    ApplyWrittenJoins ws, pending
+End Sub
+
+Private Sub QueueVerticalOverwrite(ByVal ws As Worksheet, ByVal r As Long, ByVal c As Long, ByVal textValue As String)
+    Dim i As Long
+
+    For i = 1 To Len(textValue)
+        RegisterWrittenNumber ws, r + i - 1, c, ""
+    Next i
+End Sub
+
+' Replace groups overlapping newly written cells. Every multi-digit run of a written
+' number becomes its own joined group; leading signs and decimal points stay separate.
+Private Sub ApplyWrittenJoins(ByVal ws As Worksheet, ByVal pending As Collection)
+    Dim n As Long
+    Dim i As Long
+    Dim j As Long
+    Dim k As Long
+    Dim c As Long
+    Dim entry As String
+    Dim firstBar As Long
+    Dim secondBar As Long
+    Dim wRows() As Long
+    Dim wStart() As Long
+    Dim writtenEnd() As Long
+    Dim wText() As String
+    Dim gSheets() As String
+    Dim gRows() As Long
+    Dim gStart() As Long
+    Dim gEnd() As Long
+    Dim gCount As Long
+    Dim outS() As String
+    Dim outR() As Long
+    Dim outA() As Long
+    Dim outB() As Long
+    Dim outCount As Long
+    Dim cap As Long
+    Dim overlap As Boolean
+    Dim covered As Boolean
+    Dim removedAny As Boolean
+    Dim added As Long
+    Dim runStart As Long
+    Dim ch As String
+    Dim eventsWere As Boolean
+
+    n = pending.Count
+    If n < 1 Then Exit Sub
+    ReDim wRows(1 To n)
+    ReDim wStart(1 To n)
+    ReDim writtenEnd(1 To n)
+    ReDim wText(1 To n)
+    cap = 0
+    For i = 1 To n
+        entry = CStr(pending.Item(i))
+        firstBar = InStr(entry, "|")
+        secondBar = InStr(firstBar + 1, entry, "|")
+        wRows(i) = CLng(Left$(entry, firstBar - 1))
+        wStart(i) = CLng(Mid$(entry, firstBar + 1, secondBar - firstBar - 1))
+        wText(i) = Mid$(entry, secondBar + 1)
+        writtenEnd(i) = wStart(i) + Len(wText(i)) - 1
+        If writtenEnd(i) < wStart(i) Then writtenEnd(i) = wStart(i)
+        cap = cap + Len(wText(i)) + 1
+    Next i
+
+    LoadJoinGroups gSheets, gRows, gStart, gEnd, gCount
+    cap = cap + gCount + 1
+    ReDim outS(1 To cap)
+    ReDim outR(1 To cap)
+    ReDim outA(1 To cap)
+    ReDim outB(1 To cap)
+
+    eventsWere = Application.EnableEvents
+    On Error GoTo Cleanup
+    Application.EnableEvents = False
+
+    For i = 1 To gCount
+        overlap = False
+        If StrComp(gSheets(i), ws.Name, vbTextCompare) = 0 Then
+            For j = 1 To n
+                If wRows(j) = gRows(i) And wStart(j) <= gEnd(i) And writtenEnd(j) >= gStart(i) Then
+                    overlap = True
+                    Exit For
+                End If
+            Next j
+        End If
+        If overlap Then
+            removedAny = True
+            For c = gStart(i) To gEnd(i)
+                covered = False
+                For j = 1 To n
+                    If wRows(j) = gRows(i) And c >= wStart(j) And c <= writtenEnd(j) Then
+                        covered = True
+                        Exit For
+                    End If
+                Next j
+                ' Redraw only the edges that separate removed leftovers from new output.
+                If Not covered Then RestoreJoinVisual ws, gRows(i), c, c
+            Next c
+            ' Restore boundaries directly beside the remaining leftover cells.
+            For c = gStart(i) To gEnd(i)
+                covered = False
+                For j = 1 To n
+                    If wRows(j) = gRows(i) And c >= wStart(j) And c <= writtenEnd(j) Then covered = True
+                Next j
+                If covered Then RestoreJoinVisual ws, gRows(i), c, c
+            Next c
+        Else
+            outCount = outCount + 1
+            outS(outCount) = gSheets(i)
+            outR(outCount) = gRows(i)
+            outA(outCount) = gStart(i)
+            outB(outCount) = gEnd(i)
+        End If
+    Next i
+
+    k = outCount
+    For i = 1 To n
+        If AmnroModel.IsSignedNumberString(wText(i)) Then
+            If wRows(i) >= FIRST_BOARD_ROW And wRows(i) <= BoardMaxRow() Then
+                runStart = 0
+                For c = 1 To Len(wText(i)) + 1
+                    ch = ""
+                    If c <= Len(wText(i)) Then ch = Mid$(wText(i), c, 1)
+                    If IsDigitChar(ch) Then
+                        If runStart = 0 Then runStart = wStart(i) + c - 1
+                    Else
+                        If runStart > 0 Then
+                            If wStart(i) + c - 2 > runStart Then
+                                If runStart >= FIRST_DIGIT_COL And wStart(i) + c - 2 <= BoardMaxCol() Then
+                                    outCount = outCount + 1
+                                    outS(outCount) = ws.Name
+                                    outR(outCount) = wRows(i)
+                                    outA(outCount) = runStart
+                                    outB(outCount) = wStart(i) + c - 2
+                                    added = added + 1
+                                End If
+                            End If
+                            runStart = 0
+                        End If
+                    End If
+                Next c
+            End If
+        End If
+    Next i
+
+    If removedAny Or added > 0 Then
+        SaveJoinGroups outS, outR, outA, outB, outCount
+        For i = k + 1 To outCount
+            ApplyJoinVisual ws, outR(i), outA(i), outB(i)
+        Next i
+    End If
+Cleanup:
+    Application.EnableEvents = eventsWere
+End Sub
+
+' After rotating a vertical column into a row, join the resulting horizontal numbers.
+Private Sub JoinHorizontalRuns(ByVal ws As Worksheet, ByVal block As Range)
+    Dim textValue As String
+    Dim c As Long
+    Dim ch As String
+
+    textValue = ""
+    For c = 1 To block.Columns.Count
+        If IsLiveFormula(block.Cells(1, c)) Then
+            ch = "#"
+        Else
+            ch = Trim$(CellDigits(block.Cells(1, c)))
+            If Len(ch) <> 1 Then
+                If Len(ch) > 0 Then ch = "#"
+            End If
+        End If
+        textValue = textValue & IIf(Len(ch) = 0, "#", ch)
+    Next c
+    ' Split into contiguous numeric segments without rewriting any cell values.
+    Dim pending As Collection
+    Dim segment As String
+    Dim segStart As Long
+    Set pending = New Collection
+    segStart = 1
+    For c = 1 To Len(textValue) + 1
+        ch = "#"
+        If c <= Len(textValue) Then ch = Mid$(textValue, c, 1)
+        If IsDigitChar(ch) Or ch = "." Or ((ch = "+" Or ch = "-") And Len(segment) = 0) Then
+            If Len(segment) = 0 Then segStart = c
+            segment = segment & ch
+        Else
+            If Len(segment) > 0 Then
+                pending.Add CStr(block.Row) & "|" & CStr(block.Column + segStart - 1) & "|" & segment
+                segment = ""
+            End If
+        End If
+    Next c
+    If pending.Count > 0 Then ApplyWrittenJoins ws, pending
+End Sub
+
+Public Sub WriteSelectedSum()
+    WriteSelectedArithmetic False
+End Sub
+
+Public Sub WriteSelectedProduct()
+    WriteSelectedArithmetic True
+End Sub
+
+' Write the sum or product of the selected whole numbers into the first free
+' position below the selection. Multi-digit results are registered as joined groups.
+Private Sub WriteSelectedArithmetic(ByVal useProduct As Boolean)
+    Dim ws As Worksheet
+    Dim sel As Range
+    Dim tokens() As String
+    Dim flags() As Boolean
+    Dim count As Long
+    Dim resultText As String
+    Dim area As Range
+    Dim bottomRow As Long
+    Dim leftCol As Long
+    Dim r As Long
+    Dim c As Long
+    Dim destRow As Long
+    Dim destCol As Long
+    Dim eventsWere As Boolean
+    Dim screenWere As Boolean
+    Dim labelText As String
+
+    If TypeName(ActiveSheet) <> "Worksheet" Then Exit Sub
+    If TypeName(Selection) <> "Range" Then Exit Sub
+    Set ws = ActiveSheet
+    Set sel = Selection
+    If useProduct Then labelText = "Write product" Else labelText = "Write sum"
+    If Not IsBoardSheet(ws) Then
+        MsgBox labelText & " works on Board 1 to Board 4.", vbExclamation, labelText
+        Exit Sub
+    End If
+    Set sel = Intersect(sel, ws.Range(ws.Cells(FIRST_BOARD_ROW, FIRST_DIGIT_COL), ws.Cells(BoardMaxRow(), BoardMaxCol())))
+    If sel Is Nothing Then Exit Sub
+    RestoreTint
+    PruneJoinGroups
+    Set sel = ExpandJoinedRange(sel, True)
+    CollectTokensJoined sel, tokens, flags, count
+    If count < 1 Then
+        MsgBox "Select one or more numbers first.", vbExclamation, labelText
+        Exit Sub
+    End If
+    If useProduct Then
+        If count < 2 Then
+            MsgBox "Select at least two numbers to multiply.", vbExclamation, labelText
+            Exit Sub
+        End If
+        resultText = AmnroModel.WholeProduct(tokens, count)
+    Else
+        resultText = AmnroModel.WholeSum(tokens, count)
+    End If
+
+    For Each area In sel.Areas
+        If area.Row + area.Rows.Count - 1 > bottomRow Then bottomRow = area.Row + area.Rows.Count - 1
+        If leftCol = 0 Or area.Column < leftCol Then leftCol = area.Column
+    Next area
+    If leftCol < FIRST_DIGIT_COL Then leftCol = FIRST_DIGIT_COL
+
+    For r = bottomRow + 1 To BoardMaxRow()
+        If FreeResultPosition(ws, r, leftCol, Len(resultText)) Then
+            destRow = r
+            destCol = leftCol
+            Exit For
+        End If
+        For c = FIRST_DIGIT_COL To BoardMaxCol() - Len(resultText) + 1
+            If FreeResultPosition(ws, r, c, Len(resultText)) Then
+                destRow = r
+                destCol = c
+                Exit For
+            End If
+        Next c
+        If destRow > 0 Then Exit For
+    Next r
+    If destRow = 0 Then
+        MsgBox "There is no free space below the selection for " & resultText & ".", vbExclamation, labelText
+        Exit Sub
+    End If
+
+    eventsWere = Application.EnableEvents
+    screenWere = Application.ScreenUpdating
+    On Error GoTo Cleanup
+    Application.EnableEvents = False
+    Application.ScreenUpdating = False
+    PlaceAcross ws, destRow, destCol, resultText, ws.Columns(FIRST_DIGIT_COL).ColumnWidth, CDbl(SQUARE_PX) * 72# / 96#
+    Application.EnableEvents = eventsWere
+    Application.ScreenUpdating = screenWere
+    ws.Range(ws.Cells(destRow, destCol), ws.Cells(destRow, destCol + Len(resultText) - 1)).Select
+    ShowSelectionRoot ws, Selection
+    ReturnFocusToSheet
+    Exit Sub
+Cleanup:
+    Application.EnableEvents = eventsWere
+    Application.ScreenUpdating = screenWere
+End Sub
+
+Private Function FreeResultPosition(ByVal ws As Worksheet, ByVal r As Long, ByVal c As Long, ByVal width As Long) As Boolean
+    Dim i As Long
+    Dim cell As Range
+
+    If width < 1 Or c < FIRST_DIGIT_COL Or c + width - 1 > BoardMaxCol() Then Exit Function
+    For i = c - 1 To c + width
+        If i >= 1 Then
+            Set cell = ws.Cells(r, i)
+            If cell.MergeCells Then Exit Function
+            If Len(Trim$(cell.Formula)) > 0 Or Len(Trim$(CellDigits(cell))) > 0 Then Exit Function
+        End If
+    Next i
+    FreeResultPosition = True
+End Function

@@ -95,6 +95,8 @@ Everything is on the right-click **Arithmetic** menu (right-click any cell) and 
 | **Split digits** | Undo **Join digits** for every joined group touched by the selection |
 | **Add x** | Repeated addition (opens the Steps window) |
 | **Times** | Step-by-step multiplication (opens the Steps window) |
+| **Write sum below** | Write the sum of the selected whole numbers to free cells below the selection |
+| **Write product below** | Write the product of the selected whole numbers to free cells below the selection |
 | **Clear** | Empty the selected squares |
 | **Drop digit** | Remove every selected cell equal to a chosen digit, keeping the rest |
 | **Copy > Number / Sum / Gauss / Letters / All** | Copy the matching fact (Copy > Letters has no 8-value cap) |
@@ -122,9 +124,18 @@ formulas are untouched.
 - **Facts:** a number that comes from a joined group is marked `(joined)`, for example
   `number 14 (joined)`. A standalone `-` or `+` cell directly before the group applies to
   the whole number, so `-` then joined `1` `4` reads as `-14 (joined)`.
-- **Arithmetic:** adjacent digit cells in a row were already read as one number (`1` `4`
-  is `14` for the signed sum, roots, Steps defaults and so on). Joining keeps that and
-  adds the visual grouping and the Facts marker.
+- **Arithmetic:** when the selection contains joined numbers, Facts shows the sum of the
+  whole numbers first, for example `total 12 + 12 = 24`. With two or more numbers it also
+  shows their product. The digit sum and digital root remain as secondary information.
+  Separate joined groups are read as separate numbers even when they sit next to each
+  other.
+- **Automatic joining:** every multi-digit number written horizontally to a board by
+  Times, Add x, Write sum below, Write product below, or PlaceNumber is automatically
+  joined. Typing a multi-digit number into one cell also expands it into a joined group,
+  and rotating a vertical column into a row joins the resulting numbers. A leading sign
+  and a decimal point stay in their own cells; the digits on each side of a decimal point
+  are joined. `###` placeholders are not joined. Vertical output keeps its existing
+  outline. Use **Split digits** to return any joined group to separate digits.
 - **Selecting part of a group:** selecting any one cell, or any subset, of a joined group
   reads the whole group. If `2` and `4` are joined, selecting either cell makes Facts,
   Copy, and the Steps (Add x / Times) defaults read `24`. A `+` or `-` directly before

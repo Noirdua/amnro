@@ -357,6 +357,9 @@ Public Sub PlaceNumber(ByVal sheetName As String, ByVal gridRow As Long, ByVal n
     If Len(numberText) = 0 Or Len(numberText) > DIGIT_COLS Then
         Exit Sub
     End If
+    If IsBoardSheet(ws) Then
+        If Not BoardContains(SheetRow(gridRow), UnitsCol() - Len(numberText) + 1, SheetRow(gridRow), UnitsCol()) Then Exit Sub
+    End If
 
     ResetDigitRow ws, SheetRow(gridRow)
     If role = "answer" Then
@@ -2171,22 +2174,12 @@ Private Sub PlaceDown(ByVal ws As Worksheet, ByVal startRow As Long, ByVal col A
     OutlineBlock block, RGB(36, 52, 71)
 End Sub
 
-Private Sub WriteRuns(ByVal ws As Worksheet, ByVal startRow As Long, ByVal startCol As Long, ByRef texts() As String, ByVal textCount As Long, Optional ByVal wantGap As Boolean = False, Optional ByVal wantDown As Boolean = False, Optional ByVal wantStack As Boolean = False)
+Public Sub StepWriteBounds(ByVal startRow As Long, ByVal startCol As Long, ByRef texts() As String, ByVal textCount As Long, ByVal wantGap As Boolean, ByVal wantDown As Boolean, ByVal wantStack As Boolean, ByRef lastRow As Long, ByRef lastCol As Long)
     Dim rowIndex As Long
     Dim col As Long
     Dim index As Long
     Dim width As Long
-    Dim squareChars As Double
-    Dim pts As Double
-    Dim lastRow As Long
-    Dim lastCol As Long
-    Dim eventsWere As Boolean
-    Dim screenWere As Boolean
 
-    If textCount < 1 Then Exit Sub
-    RestoreTint
-
-    ' Compute bounding box before writing
     lastRow = startRow
     lastCol = startCol
     rowIndex = startRow
@@ -2209,6 +2202,26 @@ Private Sub WriteRuns(ByVal ws As Worksheet, ByVal startRow As Long, ByVal start
             If wantGap And index < textCount Then col = col + 1
         End If
     Next index
+
+End Sub
+
+Private Sub WriteRuns(ByVal ws As Worksheet, ByVal startRow As Long, ByVal startCol As Long, ByRef texts() As String, ByVal textCount As Long, Optional ByVal wantGap As Boolean = False, Optional ByVal wantDown As Boolean = False, Optional ByVal wantStack As Boolean = False)
+    Dim rowIndex As Long
+    Dim col As Long
+    Dim index As Long
+    Dim width As Long
+    Dim squareChars As Double
+    Dim pts As Double
+    Dim lastRow As Long
+    Dim lastCol As Long
+    Dim eventsWere As Boolean
+    Dim screenWere As Boolean
+
+    If textCount < 1 Then Exit Sub
+    RestoreTint
+
+    ' Compute bounding box before writing
+    StepWriteBounds startRow, startCol, texts, textCount, wantGap, wantDown, wantStack, lastRow, lastCol
 
     If Not ConfirmWriteBounds(ws, startRow, startCol, lastRow, lastCol, "Write Steps") Then
         Exit Sub
@@ -2287,6 +2300,9 @@ Public Sub RotateSelection()
     Dim eventsWere As Boolean
     Dim screenWere As Boolean
     Dim destCell As Range
+    Dim selectedArea As Range
+    Dim topRow As Long
+    Dim firstCol As Long
 
     If TypeName(ActiveSheet) <> "Worksheet" Then Exit Sub
     Set ws = ActiveSheet
@@ -2295,7 +2311,21 @@ Public Sub RotateSelection()
     If TypeName(Selection) = "Range" Then
         If Not Intersect(Selection, pivot) Is Nothing Then
             If Selection.Cells.CountLarge > 1 Then
-                If ActionSelectionAllowed(Selection, 500) Then Set scan = Selection
+                If ActionSelectionAllowed(Selection, 500) Then
+                    Set scan = Selection
+                    ' Transposing a board range around a lower or right-hand active
+                    ' cell can push it above the first row or left of column C.
+                    ' Keep the transposed range anchored at the selection's top-left.
+                    If IsBoardSheet(ws) Then
+                        topRow = scan.Row
+                        firstCol = scan.Column
+                        For Each selectedArea In scan.Areas
+                            If selectedArea.Row < topRow Then topRow = selectedArea.Row
+                            If selectedArea.Column < firstCol Then firstCol = selectedArea.Column
+                        Next selectedArea
+                        Set pivot = ws.Cells(topRow, firstCol)
+                    End If
+                End If
             End If
         End If
     End If
@@ -4726,6 +4756,7 @@ NextResultRow:
         Exit Sub
     End If
 
+    If Not BoardContains(destRow, destCol, destRow, destCol + Len(resultText) - 1) Then Exit Sub
     eventsWere = Application.EnableEvents
     screenWere = Application.ScreenUpdating
     On Error GoTo Cleanup
@@ -4763,6 +4794,8 @@ Private Function RowHasFreeResultSpace(ByVal ws As Worksheet, ByVal r As Long, B
             End If
         End If
     Next c
+    occupied(0) = False
+    occupied(DIGIT_COLS + 1) = False
     For c = 1 To DIGIT_COLS - width + 1
         free = True
         For i = c - 1 To c + width
@@ -4778,13 +4811,15 @@ Private Function RowHasFreeResultSpace(ByVal ws As Worksheet, ByVal r As Long, B
     Next c
 End Function
 
-Private Function FreeResultPosition(ByVal ws As Worksheet, ByVal r As Long, ByVal c As Long, ByVal width As Long) As Boolean
+Public Function FreeResultPosition(ByVal ws As Worksheet, ByVal r As Long, ByVal c As Long, ByVal width As Long) As Boolean
     Dim i As Long
     Dim cell As Range
 
     If width < 1 Or c < FIRST_DIGIT_COL Or c + width - 1 > BoardMaxCol() Then Exit Function
+    ' Only board digits can run into the result; the operator column and the
+    ' margin to the right of the board do not block its first or last column.
     For i = c - 1 To c + width
-        If i >= 1 Then
+        If i >= FIRST_DIGIT_COL And i <= BoardMaxCol() Then
             Set cell = ws.Cells(r, i)
             If cell.MergeCells Then Exit Function
             If Len(Trim$(cell.Formula)) > 0 Or Len(Trim$(CellDigits(cell))) > 0 Then Exit Function

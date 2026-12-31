@@ -60,7 +60,8 @@ On `Menu`, clicking `BOARD 1`..`BOARD 4` jumps to `C3` of that board, and clicki
   (`- 1 2` reads as `-12`, `1 . 5` reads as `1.5`), or sit inside a cell. Leading zeros
   such as `02` are preserved.
 - **Bounds & overwrite protection:** Expand, Steps, and Rotate check the 99 x 99 board
-  bounds (`C3:CW101`) and ask before overwriting occupied cells.
+  bounds (`C3:CW101`) and ask before overwriting occupied cells. The first and last board rows and columns are included. Rotate anchors a selected
+  board range at its top-left cell, regardless of which cell in the selection is active.
 - **Delete** or **Backspace** clears the selected squares.
 
 ### Facts

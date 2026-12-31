@@ -41,8 +41,10 @@ Private mPieceLetters As String
 Private mPieceLettersFull As String
 Public Const SQUARE_PX As Long = 90
 Public Const DIGIT_FONT As Long = 45
-Public Const DIGIT_COLS As Long = 30
-Public Const BOARD_ROWS As Long = 30
+Public Const BOARD_SIZE As Long = 99
+Public Const DIGIT_COLS As Long = BOARD_SIZE
+Public Const BOARD_ROWS As Long = BOARD_SIZE
+Private Const SPARSE_SCAN_LIMIT As Long = 100
 Public Const OP_COL As Long = 2
 Public Const FIRST_DIGIT_COL As Long = 3
 Public Const FIRST_BOARD_ROW As Long = 3
@@ -80,9 +82,31 @@ Private Function BoardMaxCol() As Long
     BoardMaxCol = FIRST_DIGIT_COL + DIGIT_COLS - 1
 End Function
 
+Public Function BoardRange(ByVal ws As Worksheet) As Range
+    Set BoardRange = ws.Range(ws.Cells(FIRST_BOARD_ROW, FIRST_DIGIT_COL), ws.Cells(BoardMaxRow(), BoardMaxCol()))
+End Function
+
+Public Function BoardContains(ByVal r1 As Long, ByVal c1 As Long, ByVal r2 As Long, ByVal c2 As Long) As Boolean
+    BoardContains = (r1 >= FIRST_BOARD_ROW And r2 <= BoardMaxRow() And c1 >= FIRST_DIGIT_COL And c2 <= BoardMaxCol())
+End Function
+
+Public Function BoardAddress() As String
+    BoardAddress = BoardRange(ThisWorkbook.Worksheets(1)).Address(False, False)
+End Function
+
+Public Function BoardDescription() As String
+    BoardDescription = CStr(DIGIT_COLS) & "x" & CStr(BOARD_ROWS) & " board (" & BoardAddress() & ")"
+End Function
+
+Private Function BoardSelectionLimit() As Long
+    ' The digit board plus its operator column.
+    BoardSelectionLimit = BOARD_ROWS * (DIGIT_COLS + 1)
+End Function
+
 Private Function ConfirmWriteBounds(ByVal ws As Worksheet, ByVal r1 As Long, ByVal c1 As Long, ByVal r2 As Long, ByVal c2 As Long, ByVal actionName As String, Optional ByVal excludeRange As Range = Nothing) As Boolean
     Dim targetRange As Range
     Dim cell As Range
+    Dim occupied As Range
     Dim hasData As Boolean
 
     If r1 < 1 Or c1 < 1 Or r2 > ws.Rows.Count Or c2 > ws.Columns.Count Then
@@ -90,26 +114,32 @@ Private Function ConfirmWriteBounds(ByVal ws As Worksheet, ByVal r1 As Long, ByV
         Exit Function
     End If
     If IsBoardSheet(ws) Then
-        If r1 < FIRST_BOARD_ROW Or r2 > BoardMaxRow() Or c1 < FIRST_DIGIT_COL Or c2 > BoardMaxCol() Then
-            MsgBox actionName & " would extend past the 30x30 board (C3:AF32).", vbExclamation, actionName
+        If Not BoardContains(r1, c1, r2, c2) Then
+            MsgBox actionName & " would extend past the " & BoardDescription() & ".", vbExclamation, actionName
             Exit Function
         End If
     End If
     Set targetRange = ws.Range(ws.Cells(r1, c1), ws.Cells(r2, c2))
-    For Each cell In targetRange.Cells
-        If Not excludeRange Is Nothing Then
-            If Not Intersect(cell, excludeRange) Is Nothing Then
-                GoTo NextCheck
+    Set occupied = PopulatedCells(targetRange)
+    If Not occupied Is Nothing Then
+        For Each cell In occupied.Cells
+            If Not excludeRange Is Nothing Then
+                If Not Intersect(cell, excludeRange) Is Nothing Then
+                    GoTo NextCheck
+                End If
             End If
-        End If
-        If Not IsEmpty(cell.Value) Then
-            If Len(Trim$(CStr(cell.Value))) > 0 Then
+            If IsError(cell.Value) Then
                 hasData = True
                 Exit For
+            ElseIf Not IsEmpty(cell.Value) Then
+                If Len(Trim$(CStr(cell.Value))) > 0 Then
+                    hasData = True
+                    Exit For
+                End If
             End If
-        End If
 NextCheck:
-    Next cell
+        Next cell
+    End If
     If hasData Then
         If MsgBox("Overwrite existing cells in " & targetRange.Address(False, False) & "?", vbYesNo + vbExclamation, actionName) <> vbYes Then
             Exit Function
@@ -140,6 +170,9 @@ Public Sub ExpandGrid()
         ExtendTitle ws
         PaintBackdrop ws
         PaintMissingSquares ws
+        If ws.Cells.FormatConditions.Count > 0 Then
+            ApplyBoardDigitCF ws, True
+        End If
         HideChrome ws
     Next index
 Cleanup:
@@ -149,29 +182,23 @@ End Sub
 Private Sub PaintBackdrop(ByVal ws As Worksheet)
     Dim lastRow As Long
     Dim lastCol As Long
-    Dim rowIndex As Long
-    Dim col As Long
-    Dim cell As Range
-    Dim pageColor As Long
 
-    lastRow = FIRST_BOARD_ROW + BOARD_ROWS + 5
-    lastCol = UnitsCol() + 4
-    pageColor = RGB(PAGE_R, PAGE_G, PAGE_B)
-    For rowIndex = 1 To lastRow
-        For col = 1 To lastCol
-            If Not IsGridCell(rowIndex, col) Then
-                Set cell = ws.cells(rowIndex, col)
-                cell.Interior.Pattern = xlSolid
-                cell.Interior.Color = pageColor
-                cell.Borders.LineStyle = xlNone
-            End If
-        Next col
-    Next rowIndex
+    lastRow = BoardMaxRow() + 6
+    lastCol = BoardMaxCol() + 4
+    PaintPageBlock ws.Range(ws.Cells(1, 1), ws.Cells(FIRST_BOARD_ROW - 1, lastCol))
+    PaintPageBlock ws.Range(ws.Cells(BoardMaxRow() + 1, 1), ws.Cells(lastRow, lastCol))
+    PaintPageBlock ws.Range(ws.Cells(FIRST_BOARD_ROW, 1), ws.Cells(BoardMaxRow(), OP_COL - 1))
+    PaintPageBlock ws.Range(ws.Cells(FIRST_BOARD_ROW, BoardMaxCol() + 1), ws.Cells(BoardMaxRow(), lastCol))
 End Sub
 
-Private Function IsGridCell(ByVal rowIndex As Long, ByVal col As Long) As Boolean
-    IsGridCell = rowIndex >= FIRST_BOARD_ROW And rowIndex < FIRST_BOARD_ROW + BOARD_ROWS And col >= OP_COL And col <= UnitsCol()
-End Function
+Private Sub PaintPageBlock(ByVal block As Range)
+    With block
+        .Interior.Pattern = xlSolid
+        .Interior.Color = RGB(PAGE_R, PAGE_G, PAGE_B)
+        .Borders.LineStyle = xlNone
+    End With
+End Sub
+
 
 
 Private Sub ExtendTitle(ByVal ws As Worksheet)
@@ -186,20 +213,84 @@ Private Sub ExtendTitle(ByVal ws As Worksheet)
 End Sub
 
 Private Sub PaintMissingSquares(ByVal ws As Worksheet)
-    Dim rowIndex As Long
-    Dim col As Long
-    Dim cell As Range
+    Dim grid As Range
 
-    For rowIndex = FIRST_BOARD_ROW To FIRST_BOARD_ROW + BOARD_ROWS - 1
-        For col = OP_COL To UnitsCol()
-            Set cell = ws.cells(rowIndex, col)
-            If Len(CellDigits(cell)) = 0 Then
-                If Not cell.HasFormula Then
-                    StyleEmptySquare cell
+    Set grid = ws.Range(ws.Cells(FIRST_BOARD_ROW, OP_COL), ws.Cells(BoardMaxRow(), BoardMaxCol()))
+    StyleBlankCells grid, False
+End Sub
+
+' Style empty cells in contiguous horizontal runs using one bulk read per area.
+' exactEmpty preserves non-empty whitespace, matching the Delete event handler.
+Private Sub StyleBlankCells(ByVal scan As Range, ByVal exactEmpty As Boolean)
+    Dim ws As Worksheet
+    Dim area As Range
+    Dim vals As Variant
+    Dim formulas As Variant
+    Dim r As Long
+    Dim c As Long
+    Dim nr As Long
+    Dim nc As Long
+    Dim runStart As Long
+    Dim blank As Boolean
+    Dim v As Variant
+    Dim f As Variant
+
+    If scan Is Nothing Then Exit Sub
+    Set ws = scan.Worksheet
+    For Each area In scan.Areas
+        nr = area.Rows.Count
+        nc = area.Columns.Count
+        vals = area.Value2
+        formulas = area.Formula
+        runStart = 0
+        For r = 1 To nr
+            runStart = 0
+            For c = 1 To nc + 1
+                blank = False
+                If c <= nc Then
+                    If IsArray(vals) Then
+                        v = vals(r, c)
+                        f = formulas(r, c)
+                    Else
+                        v = vals
+                        f = formulas
+                    End If
+                    If exactEmpty Then
+                        blank = IsEmpty(v)
+                    Else
+                        blank = Not HasScanValue(v)
+                    End If
+                    If blank Then
+                        If VarType(f) = vbString Then
+                            If Left$(CStr(f), 1) = "=" Then blank = False
+                        End If
+                    End If
                 End If
-            End If
-        Next col
-    Next rowIndex
+                If blank Then
+                    If runStart = 0 Then runStart = c
+                ElseIf runStart > 0 Then
+                    StyleUnmergedRun ws.Range(ws.Cells(area.Row + r - 1, area.Column + runStart - 1), ws.Cells(area.Row + r - 1, area.Column + c - 2))
+                    runStart = 0
+                End If
+            Next c
+        Next r
+    Next area
+End Sub
+
+Private Sub StyleUnmergedRun(ByVal block As Range)
+    Dim cell As Range
+    Dim merged As Variant
+
+    merged = block.MergeCells
+    If Not IsNull(merged) Then
+        If Not CBool(merged) Then
+            StyleEmptySquare block
+            Exit Sub
+        End If
+    End If
+    For Each cell In block.Cells
+        If Not CBool(cell.MergeCells) Then StyleEmptySquare cell
+    Next cell
 End Sub
 
 Public Sub SetupBoards()
@@ -322,7 +413,13 @@ Public Sub ExpandHash(ByVal ws As Worksheet, ByVal target As Range)
     If IsLiveFormula(target) Then Exit Sub
     textValue = ExpandableText(target.Value)
     width = Len(textValue)
-    If width < 2 Or width > 32 Then Exit Sub
+    If width < 2 Then Exit Sub
+    If width > DIGIT_COLS Then
+        If IsBoardSheet(ws) Then
+            MsgBox "Expand would extend past the " & BoardDescription() & ".", vbExclamation, "Expand"
+        End If
+        Exit Sub
+    End If
 
     RestoreTint
     startCol = target.Column
@@ -560,6 +657,7 @@ Public Sub ShowSelectionRoot(ByVal ws As Worksheet, ByVal target As Range)
     PruneJoinGroups
 
     Set scan = Intersect(target, ws.UsedRange)
+    If Not scan Is Nothing Then Set scan = PopulatedCells(scan)
     If Not scan Is Nothing Then
         ' The whole joined group (and its sign) is read, so tint covers it too.
         Set scan = ExpandJoinedRange(scan, True)
@@ -791,24 +889,41 @@ End Sub
 Public Sub ClearSelected()
     Dim ws As Worksheet
     Dim target As Range
+    Dim area As Range
     Dim cell As Range
     Dim eventsWere As Boolean
 
     If TypeName(ActiveSheet) <> "Worksheet" Then Exit Sub
     Set ws = ActiveSheet
+    If TypeName(Selection) <> "Range" Then Exit Sub
     Set target = Selection
     If target Is Nothing Then Exit Sub
-    If target.Cells.CountLarge > 2000 Then Exit Sub
+    If Not ActionSelectionAllowed(target, 2000) Then Exit Sub
 
     RestoreTint
     eventsWere = Application.EnableEvents
     On Error GoTo Cleanup
     Application.EnableEvents = False
-    For Each cell In target.Cells
-        If Not SkipMergeDuplicate(cell) Then
-            StyleEmptySquare cell
-        End If
-    Next cell
+    If IsLargeScan(target) Then
+        For Each area In target.Areas
+            If Not IsNull(area.MergeCells) Then
+                If Not CBool(area.MergeCells) Then
+                    StyleEmptySquare area
+                    GoTo NextArea
+                End If
+            End If
+            For Each cell In area.Cells
+                If Not SkipMergeDuplicate(cell) Then StyleEmptySquare cell
+            Next cell
+NextArea:
+        Next area
+    Else
+        For Each cell In target.Cells
+            If Not SkipMergeDuplicate(cell) Then
+                StyleEmptySquare cell
+            End If
+        Next cell
+    End If
     Application.EnableEvents = eventsWere
     ShowSelectionRoot ws, target
     ReturnFocusToSheet
@@ -819,18 +934,28 @@ End Sub
 
 Public Sub ClearEmptied(ByVal ws As Worksheet, ByVal target As Range)
     Dim cell As Range
+    Dim boardTarget As Range
     Dim eventsWere As Boolean
 
+    If ws Is Nothing Then Exit Sub
     If target Is Nothing Then Exit Sub
-    If target.Cells.CountLarge > 500 Then Exit Sub
+    If target.Cells.CountLarge > 500 Then
+        If Not IsBoardSheet(ws) Then Exit Sub
+        Set boardTarget = Intersect(target, BoardRange(ws))
+        If boardTarget Is Nothing Then Exit Sub
+        eventsWere = Application.EnableEvents
+        On Error GoTo Cleanup
+        Application.EnableEvents = False
+        StyleBlankCells boardTarget, True
+        GoTo Cleanup
+    End If
     eventsWere = Application.EnableEvents
     On Error GoTo Cleanup
     Application.EnableEvents = False
     For Each cell In target.Cells
         If Not cell.MergeCells Then
             If IsEmpty(cell.Value) Then
-                If cell.Row >= FIRST_BOARD_ROW And cell.Row <= BoardMaxRow() _
-                    And cell.Column >= FIRST_DIGIT_COL And cell.Column <= BoardMaxCol() Then
+                If BoardContains(cell.Row, cell.Column, cell.Row, cell.Column) Then
                     StyleEmptySquare cell
                 End If
             End If
@@ -843,6 +968,7 @@ End Sub
 Public Sub ToggleSign()
     Dim ws As Worksheet
     Dim target As Range
+    Dim actionScan As Range
     Dim cell As Range
     Dim raw As String
     Dim eventsWere As Boolean
@@ -851,13 +977,15 @@ Public Sub ToggleSign()
     Set ws = ActiveSheet
     Set target = Selection
     If target Is Nothing Then Exit Sub
-    If target.Cells.CountLarge > 500 Then Exit Sub
+    If Not ActionSelectionAllowed(target, 500) Then Exit Sub
+    Set actionScan = PopulatedCells(target)
+    If actionScan Is Nothing Then Exit Sub
 
     RestoreTint
     eventsWere = Application.EnableEvents
     On Error GoTo Cleanup
     Application.EnableEvents = False
-    For Each cell In target.Cells
+    For Each cell In actionScan.Cells
         If Not SkipMergeDuplicate(cell) Then
             If Not FlipSignSymbol(cell) Then
                 raw = Trim$(CellDigits(cell))
@@ -893,7 +1021,7 @@ Public Sub ReverseDigits()
     Set ws = ActiveSheet
     Set target = Selection
     If target Is Nothing Then Exit Sub
-    If target.Cells.CountLarge > 500 Then Exit Sub
+    If Not ActionSelectionAllowed(target, 500) Then Exit Sub
 
     RestoreTint
     beforeGroups = JoinVisualState(target)
@@ -987,7 +1115,7 @@ Public Sub ToggleOppos()
     Set ws = ActiveSheet
     Set target = Selection
     If target Is Nothing Then Exit Sub
-    If target.Cells.CountLarge > 500 Then Exit Sub
+    If Not ActionSelectionAllowed(target, 500) Then Exit Sub
 
     RestoreTint
     beforeGroups = JoinVisualState(target)
@@ -1194,6 +1322,7 @@ Private Sub LocalJoinGroups(ByVal scan As Range, ByRef gSheets() As String, ByRe
     If Not IsBoardSheet(ws) Then Exit Sub
     For g = 1 To gCount
         If StrComp(gSheets(g), ws.Name, vbTextCompare) = 0 Then
+            If Not JoinGroupTouches(scan, gRows(g), gStart(g), gEnd(g)) Then GoTo NextLocalGroup
             If JoinGroupIsValid(ws, gRows(g), gStart(g), gEnd(g)) Then
                 localCount = localCount + 1
                 localRows(localCount) = gRows(g)
@@ -1205,15 +1334,23 @@ Private Sub LocalJoinGroups(ByVal scan As Range, ByRef gSheets() As String, ByRe
                 End If
             End If
         End If
+NextLocalGroup:
     Next g
 End Sub
+
+Private Function JoinGroupTouches(ByVal scan As Range, ByVal r As Long, ByVal c1 As Long, ByVal c2 As Long) As Boolean
+    Dim ws As Worksheet
+
+    Set ws = scan.Worksheet
+    If Not BoardContains(r, c1, r, c2) Then Exit Function
+    JoinGroupTouches = Not Intersect(scan, ws.Range(ws.Cells(r, c1), ws.Cells(r, c2))) Is Nothing
+End Function
 
 Private Function JoinGroupIsValid(ByVal ws As Worksheet, ByVal r As Long, ByVal c1 As Long, ByVal c2 As Long) As Boolean
     Dim c As Long
 
     If c2 <= c1 Then Exit Function
-    If r < FIRST_BOARD_ROW Or r > BoardMaxRow() Then Exit Function
-    If c1 < FIRST_DIGIT_COL Or c2 > BoardMaxCol() Then Exit Function
+    If Not BoardContains(r, c1, r, c2) Then Exit Function
     For c = c1 To c2
         If Not IsSingleDigitCell(ws.Cells(r, c)) Then Exit Function
     Next c
@@ -1578,7 +1715,7 @@ Public Sub StepDefaults(ByVal kind As String, ByRef numberText As String, ByRef 
     If TypeName(Selection) <> "Range" Then
         Exit Sub
     End If
-    If Selection.cells.CountLarge > 500 Then
+    If Not ActionSelectionAllowed(Selection, 500) Then
         Exit Sub
     End If
     CollectRuns Selection, values, count, anchorRow
@@ -2157,8 +2294,8 @@ Public Sub RotateSelection()
     If pivot Is Nothing Then Exit Sub
     If TypeName(Selection) = "Range" Then
         If Not Intersect(Selection, pivot) Is Nothing Then
-            If Selection.Cells.CountLarge > 1 And Selection.Cells.CountLarge <= 500 Then
-                Set scan = Selection
+            If Selection.Cells.CountLarge > 1 Then
+                If ActionSelectionAllowed(Selection, 500) Then Set scan = Selection
             End If
         End If
     End If
@@ -2303,13 +2440,13 @@ Private Sub CollectRotateCells(ByVal scan As Range, ByVal pivot As Range, ByRef 
     Dim cell As Range
 
     count = 0
+    ReDim relRows(1 To CLng(scan.Cells.CountLarge))
+    ReDim relCols(1 To CLng(scan.Cells.CountLarge))
+    ReDim texts(1 To CLng(scan.Cells.CountLarge))
+    ReDim isFormulas(1 To CLng(scan.Cells.CountLarge))
     For Each cell In scan.Cells
         If SkipMergeDuplicate(cell) Then GoTo NextCell
         count = count + 1
-        ReDim Preserve relRows(1 To count)
-        ReDim Preserve relCols(1 To count)
-        ReDim Preserve texts(1 To count)
-        ReDim Preserve isFormulas(1 To count)
         relRows(count) = cell.Row - pivot.Row
         relCols(count) = cell.Column - pivot.Column
         If IsLiveFormula(cell) Then
@@ -2329,6 +2466,7 @@ End Sub
 
 Public Sub DropDigit(ByVal digitText As String)
     Dim cell As Range
+    Dim scan As Range
     Dim keep As Range
     Dim textValue As String
     Dim removed As Long
@@ -2336,10 +2474,12 @@ Public Sub DropDigit(ByVal digitText As String)
     If TypeName(Selection) <> "Range" Then
         Exit Sub
     End If
-    If Selection.Cells.CountLarge > 2000 Then
+    If Not ActionSelectionAllowed(Selection, 2000) Then
         Exit Sub
     End If
-    For Each cell In Selection.Cells
+    Set scan = PopulatedCells(Selection)
+    If Not scan Is Nothing Then
+    For Each cell In scan.Cells
         If SkipMergeDuplicate(cell) Then
             GoTo NextCell
         End If
@@ -2355,6 +2495,7 @@ Public Sub DropDigit(ByVal digitText As String)
         End If
 NextCell:
     Next cell
+    End If
     If keep Is Nothing Then
         SetStatusText "Every selected cell is " & digitText
         Exit Sub
@@ -2617,12 +2758,26 @@ Private Sub OrderedCells(ByVal scan As Range, ByRef cellsOut() As Range, ByRef c
     Dim rowMax As Long
     Dim r As Long
     Dim cap As Long
+    Dim rows() As Long
+    Dim cols() As Long
 
     cellCount = 0
     cap = 64
     ReDim cellsOut(1 To cap)
     If scan Is Nothing Then Exit Sub
     Set ws = scan.Worksheet
+    If IsLargeScan(scan) Then
+        ReadPopulatedCoordinates scan, rows, cols, cellCount
+        If cellCount > 0 Then
+            ReDim cellsOut(1 To cellCount)
+        Else
+            ReDim cellsOut(1 To 1)
+        End If
+        For r = 1 To cellCount
+            Set cellsOut(r) = ws.Cells(rows(r), cols(r))
+        Next r
+        Exit Sub
+    End If
     For Each area In scan.Areas
         If rowMin = 0 Or area.Row < rowMin Then rowMin = area.Row
         If area.Row + area.Rows.Count - 1 > rowMax Then rowMax = area.Row + area.Rows.Count - 1
@@ -2644,6 +2799,152 @@ Private Sub OrderedCells(ByVal scan As Range, ByRef cellsOut() As Range, ByRef c
         ReDim Preserve cellsOut(1 To cellCount)
     End If
 End Sub
+
+Private Function IsLargeScan(ByVal scan As Range) As Boolean
+    If scan Is Nothing Then Exit Function
+    IsLargeScan = (scan.Cells.CountLarge > SPARSE_SCAN_LIMIT) Or (scan.Areas.Count > 8)
+End Function
+
+Private Function ActionSelectionAllowed(ByVal target As Range, ByVal previousLimit As Long) As Boolean
+    If target Is Nothing Then Exit Function
+    If target.Cells.CountLarge <= previousLimit Then
+        ActionSelectionAllowed = True
+    ElseIf IsBoardSheet(target.Worksheet) Then
+        ActionSelectionAllowed = (target.Cells.CountLarge <= BoardSelectionLimit())
+    End If
+End Function
+
+Private Function HasScanValue(ByRef v As Variant) As Boolean
+    If IsError(v) Then
+        HasScanValue = True
+    ElseIf IsEmpty(v) Then
+        HasScanValue = False
+    ElseIf VarType(v) = vbString Then
+        HasScanValue = (Len(Trim$(v)) > 0)
+    Else
+        HasScanValue = True
+    End If
+End Function
+
+Private Sub GrowLong(ByRef items() As Long, ByVal capacity As Long)
+    ReDim Preserve items(1 To capacity)
+End Sub
+
+' Read large selections in bulk and retain only cells that contain data.
+Private Sub ReadPopulatedCoordinates(ByVal scan As Range, ByRef rowList() As Long, ByRef colList() As Long, ByRef n As Long)
+    Dim limited As Range
+    Dim area As Range
+    Dim vals As Variant
+    Dim v As Variant
+    Dim r As Long
+    Dim c As Long
+    Dim cap As Long
+    Dim i As Long
+    Dim kept As Long
+    Dim baseRow As Long
+    Dim baseCol As Long
+    Dim nr As Long
+    Dim nc As Long
+
+    n = 0
+    cap = 64
+    ReDim rowList(1 To cap)
+    ReDim colList(1 To cap)
+    If scan Is Nothing Then Exit Sub
+    Set limited = Intersect(scan, scan.Worksheet.UsedRange)
+    If limited Is Nothing Then Exit Sub
+    For Each area In limited.Areas
+        baseRow = area.Row - 1
+        baseCol = area.Column - 1
+        nr = area.Rows.Count
+        nc = area.Columns.Count
+        vals = area.Value2
+        For r = 1 To nr
+            For c = 1 To nc
+                If IsArray(vals) Then
+                    v = vals(r, c)
+                Else
+                    v = vals
+                End If
+                If HasScanValue(v) Then
+                    n = n + 1
+                    If n > cap Then
+                        cap = cap * 2
+                        GrowLong rowList, cap
+                        GrowLong colList, cap
+                    End If
+                    rowList(n) = baseRow + r
+                    colList(n) = baseCol + c
+                End If
+            Next c
+        Next r
+    Next area
+    If limited.Areas.Count > 1 And n > 1 Then
+        AmnroModel.SortCellCoordinates rowList, colList, n
+        kept = 1
+        For i = 2 To n
+            If rowList(i) <> rowList(kept) Or colList(i) <> colList(kept) Then
+                kept = kept + 1
+                rowList(kept) = rowList(i)
+                colList(kept) = colList(i)
+            End If
+        Next i
+        n = kept
+    End If
+End Sub
+
+Private Function CombineRanges(ByVal pieces As Collection) As Range
+    Dim current As Collection
+    Dim nextPieces As Collection
+    Dim combined As Range
+    Dim i As Long
+
+    If pieces.Count = 0 Then Exit Function
+    Set current = pieces
+    Do While current.Count > 1
+        Set nextPieces = New Collection
+        For i = 1 To current.Count Step 2
+            If i < current.Count Then
+                Set combined = Application.Union(current(i), current(i + 1))
+                nextPieces.Add combined
+            Else
+                nextPieces.Add current(i)
+            End If
+        Next i
+        Set current = nextPieces
+    Loop
+    Set CombineRanges = current(1)
+End Function
+
+Private Function PopulatedCells(ByVal scan As Range) As Range
+    Dim rowList() As Long
+    Dim colList() As Long
+    Dim n As Long
+    Dim i As Long
+    Dim startIndex As Long
+    Dim pieces As Collection
+    Dim ws As Worksheet
+
+    If scan Is Nothing Then Exit Function
+    If Not IsLargeScan(scan) Then
+        Set PopulatedCells = scan
+        Exit Function
+    End If
+    ReadPopulatedCoordinates scan, rowList, colList, n
+    If n < 1 Then Exit Function
+    Set ws = scan.Worksheet
+    Set pieces = New Collection
+    startIndex = 1
+    For i = 1 To n
+        If i = n Then
+            pieces.Add ws.Range(ws.Cells(rowList(startIndex), colList(startIndex)), ws.Cells(rowList(i), colList(i)))
+        ElseIf rowList(i + 1) <> rowList(i) Or colList(i + 1) <> colList(i) + 1 Then
+            pieces.Add ws.Range(ws.Cells(rowList(startIndex), colList(startIndex)), ws.Cells(rowList(i), colList(i)))
+            startIndex = i + 1
+        End If
+    Next i
+    Set PopulatedCells = CombineRanges(pieces)
+End Function
 
 Private Function SkipMergeDuplicate(ByVal cell As Range) As Boolean
     If Not cell.MergeCells Then
@@ -2910,19 +3211,22 @@ End Sub
 Private Sub ApplyTint(ByVal scan As Range, ByVal rootValue As Long)
     Dim backColor As Long
     Dim textColor As Long
+    Dim tintScan As Range
 
     If scan Is Nothing Then
         Exit Sub
     End If
-    If scan.Cells.CountLarge > 2000 Then
+    Set tintScan = PopulatedCells(scan)
+    If tintScan Is Nothing Then Exit Sub
+    If Not ActionSelectionAllowed(tintScan, 2000) Then
         Exit Sub
     End If
-    SnapshotTint scan
+    SnapshotTint tintScan
     If mLetterTint Then
-        PaintLetterTint scan
+        PaintLetterTint tintScan
     Else
         DigitScheme rootValue, backColor, textColor
-        PaintTint scan, backColor, textColor, ""
+        PaintTint tintScan, backColor, textColor, ""
     End If
 End Sub
 
@@ -2960,6 +3264,7 @@ End Sub
 Private Sub SnapshotTint(ByVal scan As Range)
     Dim cell As Range
     Dim index As Long
+    Dim capacity As Long
     Dim eventsWere As Boolean
     Dim fVal As Variant
 
@@ -2968,14 +3273,16 @@ Private Sub SnapshotTint(ByVal scan As Range)
     eventsWere = Application.EnableEvents
     On Error GoTo Cleanup
     Application.EnableEvents = False
+    capacity = CLng(scan.Cells.CountLarge)
+    If capacity < 1 Then capacity = 1
+    ReDim mTintAddrs(1 To capacity)
+    ReDim mTintFormulas(1 To capacity)
+    ReDim mTintNumFmt(1 To capacity)
+    ReDim mTintBack(1 To capacity)
+    ReDim mTintFont(1 To capacity)
     For Each cell In scan.Cells
         If IsSpilledCell(cell) Then GoTo NextSnap
         index = index + 1
-        ReDim Preserve mTintAddrs(1 To index)
-        ReDim Preserve mTintFormulas(1 To index)
-        ReDim Preserve mTintNumFmt(1 To index)
-        ReDim Preserve mTintBack(1 To index)
-        ReDim Preserve mTintFont(1 To index)
         mTintAddrs(index) = cell.Address(False, False)
         On Error Resume Next
         fVal = cell.Formula2
@@ -3137,7 +3444,7 @@ Private Sub ApplyBoardDigitCF(ByVal ws As Worksheet, ByVal useColor As Boolean)
     Dim fc As FormatCondition
     Dim fml As String
 
-    Set grid = ws.Range(ws.Cells(FIRST_BOARD_ROW, FIRST_DIGIT_COL), ws.Cells(BoardMaxRow(), BoardMaxCol()))
+    Set grid = BoardRange(ws)
     grid.FormatConditions.Delete
     If Not useColor Then Exit Sub
     For digit = 0 To 9
@@ -3161,6 +3468,8 @@ Private Sub PaintRangeDigits(ByVal scan As Range, Optional ByVal useColor As Boo
     If scan Is Nothing Then
         Exit Sub
     End If
+    Set scan = PopulatedCells(scan)
+    If scan Is Nothing Then Exit Sub
     eventsWere = Application.EnableEvents
     Application.EnableEvents = False
     For Each cell In scan.cells
@@ -3253,15 +3562,22 @@ Private Sub SetupMenu(ByVal ws As Worksheet, ByVal widthChars As Double)
     PaintPage ws
     PlaceToken ws, 2, FIRST_DIGIT_COL, "AMNRO", RGB(47, 62, 70), RGB(255, 255, 255), RGB(47, 62, 70)
     PlaceToken ws, 4, FIRST_DIGIT_COL, "BOARD 1", RGB(226, 240, 226), RGB(INK_R, INK_G, INK_B), RGB(46, 107, 62)
-    AddMenuLink ws, 4, FIRST_DIGIT_COL, 7, "'Board 1'!C3"
+    AddMenuLink ws, 4, FIRST_DIGIT_COL, 7, "'Board 1'!" & BoardStartAddress()
     PlaceToken ws, 6, FIRST_DIGIT_COL, "BOARD 2", RGB(252, 232, 224), RGB(INK_R, INK_G, INK_B), RGB(176, 78, 48)
-    AddMenuLink ws, 6, FIRST_DIGIT_COL, 7, "'Board 2'!C3"
+    AddMenuLink ws, 6, FIRST_DIGIT_COL, 7, "'Board 2'!" & BoardStartAddress()
     PlaceToken ws, 8, FIRST_DIGIT_COL, "BOARD 3", RGB(226, 236, 248), RGB(INK_R, INK_G, INK_B), RGB(47, 95, 152)
-    AddMenuLink ws, 8, FIRST_DIGIT_COL, 7, "'Board 3'!C3"
+    AddMenuLink ws, 8, FIRST_DIGIT_COL, 7, "'Board 3'!" & BoardStartAddress()
     PlaceToken ws, 10, FIRST_DIGIT_COL, "BOARD 4", RGB(240, 232, 246), RGB(INK_R, INK_G, INK_B), RGB(122, 82, 150)
-    AddMenuLink ws, 10, FIRST_DIGIT_COL, 7, "'Board 4'!C3"
+    AddMenuLink ws, 10, FIRST_DIGIT_COL, 7, "'Board 4'!" & BoardStartAddress()
     PlaceToken ws, 12, FIRST_DIGIT_COL, "ALPHABETS", RGB(255, 248, 230), RGB(INK_R, INK_G, INK_B), RGB(36, 52, 71)
     AddMenuLink ws, 12, FIRST_DIGIT_COL, 9, "'Alphabets'!A1"
+    With ws.Cells(14, FIRST_DIGIT_COL)
+        .Value = "Each board: " & BoardDescription()
+        .Font.Name = "Calibri"
+        .Font.Size = 16
+        .Font.Color = RGB(INK_R, INK_G, INK_B)
+        .HorizontalAlignment = xlLeft
+    End With
     ws.Tab.Color = RGB(47, 62, 70)
     HideChrome ws
 End Sub
@@ -3306,32 +3622,40 @@ Private Sub PrepareCanvas(ByVal ws As Worksheet, Optional ByVal skipConfirm As B
     If ws.Range("B1").MergeCells Then
         ws.Range("B1").MergeArea.UnMerge
     End If
-    ws.Range(ws.Cells(1, 1), ws.Cells(FIRST_BOARD_ROW + BOARD_ROWS + 2, UnitsCol() + 4)).Clear
+    ws.Range(ws.Cells(1, 1), ws.Cells(FIRST_BOARD_ROW + CanvasRows(ws) + 2, CanvasLastCol(ws) + 4)).Clear
 End Sub
 
-Private Sub ApplyColumnSizes(ByVal ws As Worksheet, ByVal widthChars As Double)
-    Dim col As Long
+' The Menu is only a navigation page; keep its compact canvas.
+Private Function CanvasRows(ByVal ws As Worksheet) As Long
+    If StrComp(ws.Name, "Menu", vbTextCompare) = 0 Then
+        CanvasRows = 30
+    Else
+        CanvasRows = BOARD_ROWS
+    End If
+End Function
 
+Private Function CanvasLastCol(ByVal ws As Worksheet) As Long
+    If StrComp(ws.Name, "Menu", vbTextCompare) = 0 Then
+        CanvasLastCol = FIRST_DIGIT_COL + 30 - 1
+    Else
+        CanvasLastCol = BoardMaxCol()
+    End If
+End Function
+
+Private Sub ApplyColumnSizes(ByVal ws As Worksheet, ByVal widthChars As Double)
+    Dim lastCol As Long
+
+    lastCol = CanvasLastCol(ws)
     ws.Columns(1).ColumnWidth = 3
-    For col = OP_COL To UnitsCol()
-        ws.Columns(col).ColumnWidth = widthChars
-    Next col
-    For col = UnitsCol() + 1 To UnitsCol() + 4
-        ws.Columns(col).ColumnWidth = 3
-    Next col
+    ws.Range(ws.Columns(OP_COL), ws.Columns(lastCol)).ColumnWidth = widthChars
+    ws.Range(ws.Columns(lastCol + 1), ws.Columns(lastCol + 4)).ColumnWidth = 3
 End Sub
 
 Private Sub ApplyBoardRows(ByVal ws As Worksheet)
-    Dim rowIndex As Long
-    Dim pts As Double
-
-    pts = CDbl(SQUARE_PX) * 72# / 96#
-    ws.rows(1).rowHeight = 72
-    ws.rows(2).rowHeight = 12
-    For rowIndex = FIRST_BOARD_ROW To FIRST_BOARD_ROW + BOARD_ROWS - 1
-        ws.rows(rowIndex).rowHeight = pts
-    Next rowIndex
-    ws.rows(FIRST_BOARD_ROW + BOARD_ROWS).rowHeight = 12
+    ws.Rows(1).RowHeight = 72
+    ws.Rows(2).RowHeight = 12
+    ws.Range(ws.Rows(FIRST_BOARD_ROW), ws.Rows(BoardMaxRow())).RowHeight = CDbl(SQUARE_PX) * 72# / 96#
+    ws.Rows(BoardMaxRow() + 1).RowHeight = 12
 End Sub
 
 Private Sub SizeTokenRow(ByVal ws As Worksheet, ByVal rowIndex As Long)
@@ -3339,28 +3663,16 @@ Private Sub SizeTokenRow(ByVal ws As Worksheet, ByVal rowIndex As Long)
 End Sub
 
 Private Sub PaintPage(ByVal ws As Worksheet)
-    With ws.Range(ws.cells(1, 1), ws.cells(FIRST_BOARD_ROW + BOARD_ROWS + 2, UnitsCol() + 4))
-        .Interior.Pattern = xlSolid
-        .Interior.Color = RGB(PAGE_R, PAGE_G, PAGE_B)
-        .Borders.LineStyle = xlNone
-    End With
+    PaintPageBlock ws.Range(ws.Cells(1, 1), ws.Cells(FIRST_BOARD_ROW + CanvasRows(ws) + 2, CanvasLastCol(ws) + 4))
 End Sub
 
 Private Sub PaintEmptyGrid(ByVal ws As Worksheet)
-    Dim rowIndex As Long
-
-    For rowIndex = FIRST_BOARD_ROW To FIRST_BOARD_ROW + BOARD_ROWS - 1
-        ResetDigitRow ws, rowIndex
-        StyleEmptySquare ws.cells(rowIndex, OP_COL)
-    Next rowIndex
+    If ws Is Nothing Then Exit Sub
+    StyleEmptySquare ws.Range(ws.Cells(FIRST_BOARD_ROW, OP_COL), ws.Cells(BoardMaxRow(), BoardMaxCol()))
 End Sub
 
-Private Sub ResetDigitRow(ByVal ws As Worksheet, ByVal SheetRow As Long)
-    Dim col As Long
-
-    For col = FIRST_DIGIT_COL To UnitsCol()
-        StyleEmptySquare ws.cells(SheetRow, col)
-    Next col
+Private Sub ResetDigitRow(ByVal ws As Worksheet, ByVal sheetRow As Long)
+    StyleEmptySquare ws.Range(ws.Cells(sheetRow, FIRST_DIGIT_COL), ws.Cells(sheetRow, BoardMaxCol()))
 End Sub
 
 Private Sub StyleEmptySquare(ByVal cell As Range)
@@ -3484,7 +3796,11 @@ Private Function FindSheet(ByVal book As Workbook, ByVal sheetName As String) As
 End Function
 
 Private Function UnitsCol() As Long
-    UnitsCol = FIRST_DIGIT_COL + DIGIT_COLS - 1
+    UnitsCol = BoardMaxCol()
+End Function
+
+Public Function BoardStartAddress() As String
+    BoardStartAddress = ThisWorkbook.Worksheets(1).Cells(FIRST_BOARD_ROW, FIRST_DIGIT_COL).Address(False, False)
 End Function
 
 Private Function SheetRow(ByVal gridRow As Long) As Long
@@ -3559,9 +3875,8 @@ Public Sub JoinSelectedDigits()
         problem = "Select one block of adjacent cells in a single row."
     ElseIf sel.Rows.Count <> 1 Or sel.Columns.Count < 2 Then
         problem = "Select 2 or more adjacent cells in one row."
-    ElseIf sel.Row < FIRST_BOARD_ROW Or sel.Row > BoardMaxRow() _
-        Or sel.Column < FIRST_DIGIT_COL Or sel.Column + sel.Columns.Count - 1 > BoardMaxCol() Then
-        problem = "The selection must be inside the board (C3:AF32)."
+    ElseIf Not BoardContains(sel.Row, sel.Column, sel.Row + sel.Rows.Count - 1, sel.Column + sel.Columns.Count - 1) Then
+        problem = "The selection must be inside the board (" & BoardAddress() & ")."
     Else
         For c = sel.Column To sel.Column + sel.Columns.Count - 1
             If Not IsSingleDigitCell(ws.Cells(sel.Row, c)) Then
@@ -3773,6 +4088,7 @@ Private Sub LoadJoinGroups(ByRef gSheets() As String, ByRef gRows() As Long, ByR
     Dim lastRow As Long
     Dim r As Long
     Dim n As Long
+    Dim data As Variant
 
     gCount = 0
     ReDim gSheets(1 To 1)
@@ -3787,14 +4103,15 @@ Private Sub LoadJoinGroups(ByRef gSheets() As String, ByRef gRows() As Long, ByR
     ReDim gRows(1 To lastRow)
     ReDim gStart(1 To lastRow)
     ReDim gEnd(1 To lastRow)
-    For r = 2 To lastRow
-        If Len(Trim$(CStr(ws.Cells(r, 1).Value))) > 0 And IsNumeric(ws.Cells(r, 2).Value) _
-            And IsNumeric(ws.Cells(r, 3).Value) And IsNumeric(ws.Cells(r, 4).Value) Then
+    data = ws.Range(ws.Cells(2, 1), ws.Cells(lastRow, 4)).Value
+    For r = 1 To lastRow - 1
+        If Len(Trim$(CStr(data(r, 1)))) > 0 And IsNumeric(data(r, 2)) _
+            And IsNumeric(data(r, 3)) And IsNumeric(data(r, 4)) Then
             n = n + 1
-            gSheets(n) = Trim$(CStr(ws.Cells(r, 1).Value))
-            gRows(n) = CLng(ws.Cells(r, 2).Value)
-            gStart(n) = CLng(ws.Cells(r, 3).Value)
-            gEnd(n) = CLng(ws.Cells(r, 4).Value)
+            gSheets(n) = Trim$(CStr(data(r, 1)))
+            gRows(n) = CLng(data(r, 2))
+            gStart(n) = CLng(data(r, 3))
+            gEnd(n) = CLng(data(r, 4))
         End If
     Next r
     gCount = n
@@ -3914,8 +4231,8 @@ Public Sub PruneJoinGroups()
         Set ws = ThisWorkbook.Worksheets(gSheets(i))
         On Error GoTo 0
         If Not ws Is Nothing Then
-            If IsBoardSheet(ws) And gEnd(i) > gStart(i) And gStart(i) >= FIRST_DIGIT_COL _
-                And gEnd(i) <= BoardMaxCol() And gRows(i) >= FIRST_BOARD_ROW And gRows(i) <= BoardMaxRow() Then
+            If IsBoardSheet(ws) And gEnd(i) > gStart(i) Then
+                If BoardContains(gRows(i), gStart(i), gRows(i), gEnd(i)) Then
                 valid = True
                 For c = gStart(i) To gEnd(i)
                     If Not IsSingleDigitCell(ws.Cells(gRows(i), c)) Then
@@ -3923,6 +4240,7 @@ Public Sub PruneJoinGroups()
                         Exit For
                     End If
                 Next c
+                End If
             End If
         End If
         If valid Then
@@ -3999,6 +4317,7 @@ Private Sub ActionCells(ByVal target As Range, ByRef outCells() As Range, ByRef 
     Dim exCols() As Long
     Dim exCount As Long
     Dim expanded As Boolean
+    Dim actionTarget As Range
 
     outCount = 0
     ReDim outCells(1 To 1)
@@ -4012,8 +4331,10 @@ Private Sub ActionCells(ByVal target As Range, ByRef outCells() As Range, ByRef 
     expanded = JoinedActionApplies(target)
     If Not expanded Then
         Dim cell As Range
-        ReDim outCells(1 To CLng(target.Cells.CountLarge))
-        For Each cell In target.Cells
+        Set actionTarget = PopulatedCells(target)
+        If actionTarget Is Nothing Then Exit Sub
+        ReDim outCells(1 To CLng(actionTarget.Cells.CountLarge))
+        For Each cell In actionTarget.Cells
             outCount = outCount + 1
             Set outCells(outCount) = cell
         Next cell
@@ -4357,7 +4678,7 @@ Private Sub WriteSelectedArithmetic(ByVal useProduct As Boolean)
         MsgBox labelText & " works on Board 1 to Board 4.", vbExclamation, labelText
         Exit Sub
     End If
-    Set sel = Intersect(sel, ws.Range(ws.Cells(FIRST_BOARD_ROW, FIRST_DIGIT_COL), ws.Cells(BoardMaxRow(), BoardMaxCol())))
+    Set sel = Intersect(sel, BoardRange(ws))
     If sel Is Nothing Then Exit Sub
     RestoreTint
     PruneJoinGroups
@@ -4384,6 +4705,7 @@ Private Sub WriteSelectedArithmetic(ByVal useProduct As Boolean)
     If leftCol < FIRST_DIGIT_COL Then leftCol = FIRST_DIGIT_COL
 
     For r = bottomRow + 1 To BoardMaxRow()
+        If Not RowHasFreeResultSpace(ws, r, Len(resultText)) Then GoTo NextResultRow
         If FreeResultPosition(ws, r, leftCol, Len(resultText)) Then
             destRow = r
             destCol = leftCol
@@ -4397,6 +4719,7 @@ Private Sub WriteSelectedArithmetic(ByVal useProduct As Boolean)
             End If
         Next c
         If destRow > 0 Then Exit For
+NextResultRow:
     Next r
     If destRow = 0 Then
         MsgBox "There is no free space below the selection for " & resultText & ".", vbExclamation, labelText
@@ -4419,6 +4742,41 @@ Cleanup:
     Application.EnableEvents = eventsWere
     Application.ScreenUpdating = screenWere
 End Sub
+
+Private Function RowHasFreeResultSpace(ByVal ws As Worksheet, ByVal r As Long, ByVal width As Long) As Boolean
+    Dim vals As Variant
+    Dim formulas As Variant
+    Dim occupied() As Boolean
+    Dim c As Long
+    Dim i As Long
+    Dim free As Boolean
+
+    If width < 1 Or width > DIGIT_COLS Then Exit Function
+    vals = ws.Range(ws.Cells(r, FIRST_DIGIT_COL - 1), ws.Cells(r, BoardMaxCol() + 1)).Value2
+    formulas = ws.Range(ws.Cells(r, FIRST_DIGIT_COL - 1), ws.Cells(r, BoardMaxCol() + 1)).Formula
+    ReDim occupied(0 To DIGIT_COLS + 1)
+    For c = 1 To DIGIT_COLS + 2
+        occupied(c - 1) = HasScanValue(vals(1, c))
+        If Not occupied(c - 1) Then
+            If Not IsError(formulas(1, c)) Then
+                occupied(c - 1) = (Len(Trim$(CStr(formulas(1, c)))) > 0)
+            End If
+        End If
+    Next c
+    For c = 1 To DIGIT_COLS - width + 1
+        free = True
+        For i = c - 1 To c + width
+            If occupied(i) Then
+                free = False
+                Exit For
+            End If
+        Next i
+        If free Then
+            RowHasFreeResultSpace = True
+            Exit Function
+        End If
+    Next c
+End Function
 
 Private Function FreeResultPosition(ByVal ws As Worksheet, ByVal r As Long, ByVal c As Long, ByVal width As Long) As Boolean
     Dim i As Long

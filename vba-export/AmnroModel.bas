@@ -876,6 +876,10 @@ Private Sub AddUniqueCoordinate(ByVal r As Long, ByVal c As Long, ByVal seen As 
     outCols(outCount) = c
 End Sub
 
+Public Sub SortCellCoordinates(ByRef rows() As Long, ByRef cols() As Long, ByVal n As Long)
+    SortCoordinates rows, cols, n
+End Sub
+
 Private Sub SortCoordinates(ByRef rows() As Long, ByRef cols() As Long, ByVal n As Long)
     Dim gap As Long
     Dim i As Long

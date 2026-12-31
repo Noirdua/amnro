@@ -1,0 +1,158 @@
+Attribute VB_Name = "AmnroTests"
+Option Explicit
+
+' =============================================================================
+' AmnroTests: @xlide-test unit tests for AmnroModel and DigitBoard pure logic.
+' Run via XLIDE Unit Tests on Windows Excel, or call RunAllAmnroTests.
+' =============================================================================
+
+Private Sub AssertEq(ByVal actual As Variant, ByVal expected As Variant, ByVal label As String)
+    If IsError(actual) Or IsError(expected) Then
+        Err.Raise vbObjectError + 513, "AmnroTests", label & ": unexpected error value"
+    End If
+    If CStr(actual) <> CStr(expected) Then
+        Err.Raise vbObjectError + 513, "AmnroTests", label & ": expected [" & CStr(expected) & "] got [" & CStr(actual) & "]"
+    End If
+End Sub
+
+Private Sub AssertTrue(ByVal cond As Boolean, ByVal label As String)
+    If Not cond Then
+        Err.Raise vbObjectError + 513, "AmnroTests", label & ": expected True"
+    End If
+End Sub
+
+' @xlide-test
+Public Sub Test_DRoot_Core()
+    AssertEq AmnroModel.DRoot(0), 0, "DRoot(0)"
+    AssertEq AmnroModel.DRoot(9), 9, "DRoot(9)"
+    AssertEq AmnroModel.DRoot(99), 9, "DRoot(99)"
+    AssertEq AmnroModel.DRoot(159), 6, "DRoot(159)"
+    AssertEq AmnroModel.DRoot("123456789012345678901234567890"), 9, "DRoot 30-digit"
+    AssertTrue IsError(AmnroModel.DRoot(1.5)), "DRoot(1.5) returns #VALUE!"
+End Sub
+
+' @xlide-test
+Public Sub Test_DRootSigned_NegativeOrigin()
+    AssertEq AmnroModel.DRootSigned(0), 0, "DRootSigned(0)"
+    AssertEq AmnroModel.DRootSigned(6), 6, "DRootSigned(6)"
+    AssertEq AmnroModel.DRootSigned(-6), 3, "DRootSigned(-6)"
+    AssertEq AmnroModel.DRootSigned(-1), 8, "DRootSigned(-1)"
+    AssertEq AmnroModel.DRootSigned(-9), 9, "DRootSigned(-9)"
+    AssertEq AmnroModel.DRootSignedText(0), "0", "DRootSignedText(0)"
+    AssertEq AmnroModel.DRootSignedText(6), "6", "DRootSignedText(6)"
+    AssertEq AmnroModel.DRootSignedText(-6), "+3 (from -6)", "DRootSignedText(-6)"
+    AssertEq AmnroModel.DRootSignedText(-1), "+8 (from -1)", "DRootSignedText(-1)"
+End Sub
+
+' @xlide-test
+Public Sub Test_ZeroMapsToNineLetters()
+    AssertEq AmnroModel.AlphabetLettersForRoot("English", 0), AmnroModel.AlphabetLettersForRoot("English", 9), "English 0=9"
+    AssertEq AmnroModel.AlphabetLettersForRoot("Greek", 0), AmnroModel.AlphabetLettersForRoot("Greek", 9), "Greek 0=9"
+    AssertEq AmnroModel.AlphabetLettersForRoot("Hebrew", 0), AmnroModel.AlphabetLettersForRoot("Hebrew", 9), "Hebrew 0=9"
+    AssertEq AmnroModel.AlphabetLettersForRoot("English", 0), "I, R", "English 0 -> I, R"
+    AssertEq AmnroModel.AlphabetLetterAtLevel("English", 0, 1), "I", "Level 1 of 0 -> I"
+    AssertEq AmnroModel.AlphabetLetterAtLevel("English", 0, 2), "R", "Level 2 of 0 -> R"
+End Sub
+
+' @xlide-test
+Public Sub Test_Tokenizer_SignsDecimalsPaddingBigInt()
+    Dim texts(1 To 8) As String
+    Dim rows(1 To 8) As Long
+    Dim cols(1 To 8) As Long
+    Dim toks() As String
+    Dim tokCount As Long
+
+    ' Row 3: - 1 2  (gap)  1 . 5
+    texts(1) = "-": rows(1) = 3: cols(1) = 3
+    texts(2) = "1": rows(2) = 3: cols(2) = 4
+    texts(3) = "2": rows(3) = 3: cols(3) = 5
+    texts(4) = "1": rows(4) = 3: cols(4) = 7
+    texts(5) = ".": rows(5) = 3: cols(5) = 8
+    texts(6) = "5": rows(6) = 3: cols(6) = 9
+    ' Row 4: 0 2
+    texts(7) = "0": rows(7) = 4: cols(7) = 3
+    texts(8) = "2": rows(8) = 4: cols(8) = 4
+
+    AmnroModel.TokenizeCells texts, rows, cols, 8, toks, tokCount
+    AssertEq tokCount, 3, "tokCount"
+    AssertEq toks(1), "-12", "separate minus sign"
+    AssertEq toks(2), "1.5", "separate decimal point"
+    AssertEq toks(3), "02", "leading zero preserved"
+End Sub
+
+' @xlide-test
+Public Sub Test_BigIntAdditionAndOpposite()
+    AssertEq AmnroModel.AddBigIntStrings("2147483647", "2147483647"), "4294967294", ">2^31 sum"
+    AssertEq AmnroModel.AddBigIntStrings("-6", "0"), "-6", "neg sum"
+    AssertEq AmnroModel.Opposite(0), 9, "Opposite(0)"
+    AssertEq AmnroModel.Opposite(9), 0, "Opposite(9)"
+    AssertEq AmnroModel.Opposite("02"), "97", "Opposite padded"
+End Sub
+
+' @xlide-test
+Public Sub Test_ModelFunctionsAndInvariants()
+    Dim dbl As Variant
+    Dim hlv As Variant
+    Dim fam As Variant
+
+    dbl = AmnroModel.DoublingSeq(1, 6, True)
+    AssertEq dbl(1, 1), 1, "Doubling 1"
+    AssertEq dbl(1, 6), 5, "Doubling 6"
+
+    hlv = AmnroModel.HalvingSeq(1, 6)
+    AssertEq hlv(1, 1), 1, "Halving 1"
+    AssertEq hlv(1, 2), 5, "Halving 2"
+
+    AssertTrue CBool(AmnroModel.CheckTriadBalance("48372615")), "Triad balance 48372615"
+    AssertTrue Not CBool(AmnroModel.CheckTriadBalance("1239")), "Triad balance fails random"
+
+    AssertEq AmnroModel.Reset90(103), 13, "Reset90(103)"
+    AssertEq AmnroModel.Reset90(105), 15, "Reset90(105)"
+    AssertEq AmnroModel.Reset90(91), 91, "Reset90(91)"
+
+    AssertEq AmnroModel.ReduceFrontKeepOnes(159), 69, "ReduceFrontKeepOnes(159)"
+    AssertEq AmnroModel.WordValue("STELLA", "English", "ordinal"), 69, "WordValue STELLA"
+
+    fam = AmnroModel.StepBy9Family(1, 2)
+    AssertEq UBound(fam, 2), 11, "StepBy9 2-digit count"
+    AssertEq fam(1, 1), "01", "StepBy9 first"
+    AssertEq fam(1, 11), "91", "StepBy9 last"
+
+    AssertTrue CBool(AmnroModel.MidyCheck("142857")), "Midy 1/7"
+    AssertTrue InStr(1, CStr(AmnroModel.DecimalLoop(7, 1)), "142+857=999 OK") > 0, "DecimalLoop(7)"
+
+    AssertTrue AmnroModel.CheckDigitOppositeInvariant(), "DigitOpposite invariant"
+    AssertTrue AmnroModel.CheckDoubleReverseInvariant("01234567890123456789"), "DoubleReverse invariant"
+    AssertTrue AmnroModel.CheckStepBy9Count(3), "StepBy9 3-digit count 111"
+End Sub
+
+' @xlide-test
+Public Sub Test_StepFormulaAndValidation()
+    Dim fAdd As String
+    Dim fTimes As String
+    Dim badRes As Variant
+    Dim bigRes As Variant
+
+    fAdd = DigitBoard.StepFormula("add", "3", "9", "11", False, True, False, True)
+    AssertEq fAdd, "=AddSteps(3,9,11,FALSE,TRUE,FALSE,TRUE)", "StepFormula add emits all args"
+
+    fTimes = DigitBoard.StepFormula("times", "8", "", "9", True, False, True, False)
+    AssertEq fTimes, "=TimesSteps(8,9,TRUE,FALSE,TRUE,FALSE)", "StepFormula times emits all args"
+
+    badRes = DigitBoard.AddSteps(1.5, 9, 5)
+    AssertTrue IsError(badRes), "AddSteps rejects non-integer"
+
+    bigRes = DigitBoard.AddSteps(1, 9, 111)
+    AssertTrue IsArray(bigRes), "AddSteps supports 111 terms"
+End Sub
+
+Public Sub RunAllAmnroTests()
+    Test_DRoot_Core
+    Test_DRootSigned_NegativeOrigin
+    Test_ZeroMapsToNineLetters
+    Test_Tokenizer_SignsDecimalsPaddingBigInt
+    Test_BigIntAdditionAndOpposite
+    Test_ModelFunctionsAndInvariants
+    Test_StepFormulaAndValidation
+    MsgBox "All AmnroTests passed.", vbInformation, "AmnroTests"
+End Sub

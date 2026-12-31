@@ -4,7 +4,7 @@
     <Function Name="AddSteps" Description="Spills that many totals, counting the start as the first.">
       <Argument Name="Start" Description="Starting number. Counted as the first total." />
       <Argument Name="Add" Description="Amount added each time." />
-      <Argument Name="Times" Description="How many totals, including the start. 1 to 99." />
+      <Argument Name="Times" Description="How many totals (1..1000), including the start." />
       <Argument Name="Gap" Description="Optional. TRUE leaves a blank cell between totals." />
       <Argument Name="Pad" Description="Optional. TRUE returns padded text such as 01. Omit it for numbers." />
       <Argument Name="Down" Description="Optional. TRUE spills down. Omit it for a row." />
@@ -12,11 +12,64 @@
     </Function>
     <Function Name="TimesSteps" Description="Spills the number times 1 through the count.">
       <Argument Name="Number" Description="Number to multiply." />
-      <Argument Name="Times" Description="How many products, from 1 through this count. 1 to 99." />
+      <Argument Name="Times" Description="How many products (1..1000), from 1 through this count." />
       <Argument Name="Gap" Description="Optional. TRUE leaves a blank cell between products." />
       <Argument Name="Pad" Description="Optional. TRUE returns padded text such as 08. Omit it for numbers." />
       <Argument Name="Down" Description="Optional. TRUE spills down. Omit it for a row." />
       <Argument Name="Split" Description="Optional. TRUE puts each digit, and a decimal point, in its own cell." />
+    </Function>
+    <Function Name="DRoot" Description="Digital root on the 9-wheel (0->0, else 1+MOD(|n|-1,9)); accepts integers or 30-digit strings.">
+      <Argument Name="n" Description="Integer or digit string." />
+    </Function>
+    <Function Name="DRootSigned" Description="Signed digital root wrapped onto the 9-wheel (-6->3, -1->8, 0->0).">
+      <Argument Name="n" Description="Signed integer or digit string." />
+    </Function>
+    <Function Name="DRootSignedText" Description="Signed digital root with negative origin shown, e.g. +3 (from -6).">
+      <Argument Name="n" Description="Signed integer or digit string." />
+    </Function>
+    <Function Name="Opposite" Description="Nines-complement opposite of a digit (9-d) or digit string (preserves leading zeros).">
+      <Argument Name="d" Description="Digit, integer, or digit string." />
+    </Function>
+    <Function Name="ReduceFrontKeepOnes" Description="Reduces digits before the ones place to their digital root and keeps the ones digit (159->69).">
+      <Argument Name="n" Description="Integer or digit string." />
+    </Function>
+    <Function Name="DoublingSeq" Description="Spills a doubling sequence (digital roots 1,2,4,8,7,5 by default, or raw doubles).">
+      <Argument Name="StartVal" Description="Starting whole number." />
+      <Argument Name="Count" Description="Number of terms (1..1000)." />
+      <Argument Name="RootsOnly" Description="Optional. TRUE for digital roots (default), FALSE for raw doubles." />
+    </Function>
+    <Function Name="HalvingSeq" Description="Spills the mod-9 halving digital-root sequence (x5 mod 9: 1,5,7,8,4,2).">
+      <Argument Name="StartVal" Description="Starting whole number." />
+      <Argument Name="Count" Description="Number of terms (1..1000)." />
+    </Function>
+    <Function Name="CheckTriadBalance" Description="Checks Audrion's triad/balance law across every 4-digit window of a digit string.">
+      <Argument Name="SeqText" Description="Digit string (e.g. 48372615)." />
+    </Function>
+    <Function Name="Reset90" Description="Applies the 90-reset when tens pass 9 (103->13, 105->15; 91..99 stay).">
+      <Argument Name="n" Description="Non-negative whole number." />
+    </Function>
+    <Function Name="StepBy9Family" Description="Spills the padded step-by-9 family for a residue (1..9) and digit width (1..4).">
+      <Argument Name="Residue" Description="Starting residue 1..9." />
+      <Argument Name="Digits" Description="Digit width 1..4 (e.g. 2->11 terms, 3->111 terms)." />
+    </Function>
+    <Function Name="DecimalLoop" Description="Reports the repeating decimal cycle, period, and Midy complement check for Numer/Denom.">
+      <Argument Name="Denom" Description="Denominator (>=2)." />
+      <Argument Name="Numer" Description="Optional. Numerator (default 1)." />
+    </Function>
+    <Function Name="MidyCheck" Description="Returns TRUE if an even-length repeating decimal block splits into halves summing to all 9s.">
+      <Argument Name="LoopDigits" Description="Repeating digit string (e.g. 142857)." />
+    </Function>
+    <Function Name="WordValue" Description="Sums letter values from the Alphabets table (default Greek ordinal).">
+      <Argument Name="Text" Description="Word or phrase." />
+      <Argument Name="Script" Description="Optional. Greek (default), English, Hebrew, or custom table script." />
+      <Argument Name="Mode" Description="Optional. ordinal (default), standard, or root." />
+    </Function>
+    <Function Name="CheckDigitOppositeInvariant" Description="Returns TRUE if d + Opposite(d) = 9 and Opposite(Opposite(d)) = d for all digits 0..9." />
+    <Function Name="CheckDoubleReverseInvariant" Description="Returns TRUE if reversing a digit string twice restores the original.">
+      <Argument Name="Text" Description="Digit string to test." />
+    </Function>
+    <Function Name="CheckStepBy9Count" Description="Returns TRUE if StepBy9Family(1, Digits) has exactly (10^Digits - 1)/9 terms.">
+      <Argument Name="Digits" Description="Digit width 1..3." />
     </Function>
   </FunctionInfo>
 </IntelliSense>

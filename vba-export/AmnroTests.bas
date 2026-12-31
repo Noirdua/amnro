@@ -201,6 +201,100 @@ Public Sub Test_JoinDigits_Alignment()
     AssertEq AmnroModel.JoinAlignFor(1, 1), "center", "single cell stays centered"
 End Sub
 
+' Tests for selecting only part of a joined group.
+Private Function SelectedJoinFacts(ByVal chosen As String, ByVal preceding As String, ByRef signedTotal As String) As String
+    ' In-memory board:
+    ' Row 3: D=preceding  E=2 F=4 (group 1)  H=8
+    ' Row 4: C=0 D=7 E=1 (group 2)
+    Dim boardTexts(1 To 7) As String
+    Dim boardRows(1 To 7) As Long
+    Dim boardCols(1 To 7) As Long
+    Dim boardJoin(1 To 7) As Long
+    Dim gRows(1 To 2) As Long
+    Dim gStart(1 To 2) As Long
+    Dim gEnd(1 To 2) As Long
+    Dim gSigns(1 To 2) As Boolean
+    Dim picks() As String
+    Dim idx As Long
+    Dim i As Long
+    Dim j As Long
+    Dim rows() As Long
+    Dim cols() As Long
+    Dim outRows() As Long
+    Dim outCols() As Long
+    Dim n As Long
+    Dim m As Long
+    Dim texts() As String
+    Dim joins() As Long
+    Dim toks() As String
+    Dim flags() As Boolean
+    Dim tokCount As Long
+
+    boardTexts(1) = preceding: boardRows(1) = 3: boardCols(1) = 4
+    boardTexts(2) = "2": boardRows(2) = 3: boardCols(2) = 5: boardJoin(2) = 1
+    boardTexts(3) = "4": boardRows(3) = 3: boardCols(3) = 6: boardJoin(3) = 1
+    boardTexts(4) = "8": boardRows(4) = 3: boardCols(4) = 8
+    boardTexts(5) = "0": boardRows(5) = 4: boardCols(5) = 3: boardJoin(5) = 2
+    boardTexts(6) = "7": boardRows(6) = 4: boardCols(6) = 4: boardJoin(6) = 2
+    boardTexts(7) = "1": boardRows(7) = 4: boardCols(7) = 5: boardJoin(7) = 2
+    gRows(1) = 3: gStart(1) = 5: gEnd(1) = 6: gSigns(1) = (preceding = "+" Or preceding = "-")
+    gRows(2) = 4: gStart(2) = 3: gEnd(2) = 5: gSigns(2) = False
+
+    picks = Split(chosen, ",")
+    n = UBound(picks) - LBound(picks) + 1
+    ReDim rows(1 To n)
+    ReDim cols(1 To n)
+    For i = 1 To n
+        idx = CLng(picks(LBound(picks) + i - 1))
+        rows(i) = boardRows(idx)
+        cols(i) = boardCols(idx)
+    Next i
+    AmnroModel.ExpandJoinedCoordinates rows, cols, n, gRows, gStart, gEnd, gSigns, 2, outRows, outCols, m
+    ReDim texts(1 To m)
+    ReDim joins(1 To m)
+    For i = 1 To m
+        For j = 1 To 7
+            If boardRows(j) = outRows(i) And boardCols(j) = outCols(i) Then
+                texts(i) = boardTexts(j)
+                joins(i) = boardJoin(j)
+            End If
+        Next j
+    Next i
+    AmnroModel.TokenizeCellsMarked texts, outRows, outCols, joins, True, m, toks, flags, tokCount
+    signedTotal = "0"
+    For i = 1 To tokCount
+        signedTotal = AmnroModel.AddBigIntStrings(signedTotal, toks(i))
+    Next i
+    If tokCount > 0 Then
+        SelectedJoinFacts = AmnroModel.JoinedNumberText(toks, flags, tokCount)
+    End If
+End Function
+
+' @xlide-test
+Public Sub Test_JoinDigits_PartialSelectionReadsWholeGroup()
+    Dim total As String
+
+    AssertEq SelectedJoinFacts("2", "", total), "24 (joined)", "first digit reads whole group"
+    AssertEq total, "24", "first digit signed sum"
+    AssertEq SelectedJoinFacts("3", "", total), "24 (joined)", "second digit reads whole group"
+    AssertEq total, "24", "second digit signed sum"
+    AssertEq SelectedJoinFacts("3,2", "", total), "24 (joined)", "both digits counted once"
+    AssertEq total, "24", "both digits signed sum"
+    AssertEq SelectedJoinFacts("5", "", total), "071 (joined)", "three-digit group first cell"
+    AssertEq SelectedJoinFacts("6", "", total), "071 (joined)", "three-digit group middle cell"
+    AssertEq SelectedJoinFacts("7", "", total), "071 (joined)", "three-digit group last cell"
+    AssertEq SelectedJoinFacts("7,3,6,4,2", "", total), "24 (joined) 8 071 (joined)", "multiple partial groups"
+    AssertEq total, "103", "multiple groups signed sum"
+    AssertEq SelectedJoinFacts("3", "-", total), "-24 (joined)", "preceding minus included"
+    AssertEq total, "-24", "negative signed sum"
+    AssertEq AmnroModel.DRootSignedText(total), "+3 (from -24)", "negative joined root"
+    AssertEq SelectedJoinFacts("1,2,3", "-", total), "-24 (joined)", "sign already selected counted once"
+    AssertEq SelectedJoinFacts("2", "+", total), "+24 (joined)", "preceding plus included"
+    AssertEq SelectedJoinFacts("3", "9", total), "24 (joined)", "unselected neighbouring digit not added"
+    AssertEq SelectedJoinFacts("4", "-", total), "8", "unjoined selection unchanged"
+    AssertEq total, "8", "unjoined signed sum"
+End Sub
+
 Public Sub RunAllAmnroTests()
     Test_DRoot_Core
     Test_DRootSigned_NegativeOrigin
@@ -211,5 +305,6 @@ Public Sub RunAllAmnroTests()
     Test_StepFormulaAndValidation
     Test_JoinDigits_GroupsAndSign
     Test_JoinDigits_Alignment
+    Test_JoinDigits_PartialSelectionReadsWholeGroup
     MsgBox "All AmnroTests passed.", vbInformation, "AmnroTests"
 End Sub

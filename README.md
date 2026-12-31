@@ -125,6 +125,12 @@ formulas are untouched.
 - **Arithmetic:** adjacent digit cells in a row were already read as one number (`1` `4`
   is `14` for the signed sum, roots, Steps defaults and so on). Joining keeps that and
   adds the visual grouping and the Facts marker.
+- **Selecting part of a group:** selecting any one cell, or any subset, of a joined group
+  reads the whole group. If `2` and `4` are joined, selecting either cell makes Facts,
+  Copy, and the Steps (Add x / Times) defaults read `24`. A `+` or `-` directly before
+  the group is included as well. Each group is counted once, even if several of its
+  cells are selected. Reverse and Opposite also act on the whole group and keep its
+  joined appearance. The visible selection itself stays as you made it.
 - **Split digits:** select any cell of a joined group (or a range touching it) and run
   **Arithmetic > Split digits** (macro `SplitSelectedDigits`). The cells go back to
   centred digits with their normal thin borders.

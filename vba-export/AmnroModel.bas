@@ -780,6 +780,126 @@ Private Sub FlushTokenJoined(ByRef run As String, ByRef runJoined As Boolean, By
     runJoined = False
 End Sub
 
+' Expand a list of selected coordinates so every touched join group is included whole.
+' gRows/gStart/gEnd describe the groups on one sheet; gHasSign(g) is True when the
+' cell directly before group g holds a standalone + or -. Output is row/column
+' ordered and contains each coordinate once. Selections touching no group are
+' returned unchanged.
+Public Sub ExpandJoinedCoordinates(ByRef rows() As Long, ByRef cols() As Long, ByVal cellCount As Long, ByRef gRows() As Long, ByRef gStart() As Long, ByRef gEnd() As Long, ByRef gHasSign() As Boolean, ByVal gCount As Long, ByRef outRows() As Long, ByRef outCols() As Long, ByRef outCount As Long)
+    Dim i As Long
+    Dim g As Long
+    Dim c As Long
+    Dim touched() As Boolean
+    Dim anyTouched As Boolean
+    Dim seen As Collection
+    Dim cap As Long
+
+    outCount = 0
+    If gCount > 0 Then
+        ReDim touched(1 To gCount)
+        For g = 1 To gCount
+            For i = 1 To cellCount
+                If rows(i) = gRows(g) Then
+                    If cols(i) >= gStart(g) And cols(i) <= gEnd(g) Then
+                        touched(g) = True
+                        anyTouched = True
+                        Exit For
+                    End If
+                End If
+            Next i
+        Next g
+    End If
+
+    If Not anyTouched Then
+        cap = cellCount
+        If cap < 1 Then cap = 1
+        ReDim outRows(1 To cap)
+        ReDim outCols(1 To cap)
+        For i = 1 To cellCount
+            outRows(i) = rows(i)
+            outCols(i) = cols(i)
+        Next i
+        outCount = cellCount
+        Exit Sub
+    End If
+
+    cap = cellCount + 1
+    For g = 1 To gCount
+        If touched(g) Then cap = cap + (gEnd(g) - gStart(g) + 2)
+    Next g
+    ReDim outRows(1 To cap)
+    ReDim outCols(1 To cap)
+    Set seen = New Collection
+    For i = 1 To cellCount
+        AddUniqueCoordinate rows(i), cols(i), seen, outRows, outCols, outCount
+    Next i
+    For g = 1 To gCount
+        If touched(g) Then
+            If gHasSign(g) And gStart(g) > 1 Then
+                AddUniqueCoordinate gRows(g), gStart(g) - 1, seen, outRows, outCols, outCount
+            End If
+            For c = gStart(g) To gEnd(g)
+                AddUniqueCoordinate gRows(g), c, seen, outRows, outCols, outCount
+            Next c
+        End If
+    Next g
+    SortCoordinates outRows, outCols, outCount
+End Sub
+
+Private Sub AddUniqueCoordinate(ByVal r As Long, ByVal c As Long, ByVal seen As Collection, ByRef outRows() As Long, ByRef outCols() As Long, ByRef outCount As Long)
+    Dim k As String
+    Dim found As Boolean
+    Dim unused As Variant
+
+    k = CStr(r) & ":" & CStr(c)
+    found = True
+    On Error Resume Next
+    unused = seen.Item(k)
+    If Err.Number <> 0 Then
+        found = False
+        Err.Clear
+    End If
+    On Error GoTo 0
+    If found Then Exit Sub
+    seen.Add True, k
+    outCount = outCount + 1
+    outRows(outCount) = r
+    outCols(outCount) = c
+End Sub
+
+Private Sub SortCoordinates(ByRef rows() As Long, ByRef cols() As Long, ByVal n As Long)
+    Dim gap As Long
+    Dim i As Long
+    Dim j As Long
+    Dim tr As Long
+    Dim tc As Long
+    Dim move As Boolean
+
+    gap = n \ 2
+    Do While gap > 0
+        For i = gap + 1 To n
+            tr = rows(i)
+            tc = cols(i)
+            j = i
+            Do While j > gap
+                move = False
+                If rows(j - gap) > tr Then
+                    move = True
+                ElseIf rows(j - gap) = tr Then
+                    If cols(j - gap) > tc Then move = True
+                End If
+                If Not move Then Exit Do
+                rows(j) = rows(j - gap)
+                cols(j) = cols(j - gap)
+                j = j - gap
+            Loop
+            rows(j) = tr
+            cols(j) = tc
+        Next i
+        gap = gap \ 2
+    Loop
+End Sub
+
 ' Facts text for the number line: joined tokens are marked "(joined)".
 Public Function JoinedNumberText(ByRef tokTexts() As String, ByRef tokJoined() As Boolean, ByVal tokCount As Long) As String
     Dim i As Long

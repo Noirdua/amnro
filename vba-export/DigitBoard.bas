@@ -555,6 +555,8 @@ Public Sub ShowSelectionRoot(ByVal ws As Worksheet, ByVal target As Range)
 
     Set scan = Intersect(target, ws.UsedRange)
     If Not scan Is Nothing Then
+        ' The whole joined group (and its sign) is read, so tint covers it too.
+        Set scan = ExpandJoinedRange(scan, True)
         CollectTokensJoined scan, tokens, tokJoined, count
         If count > 0 Then
             digits = AbsDigitsTokens(tokens, count)
@@ -821,6 +823,10 @@ Public Sub ReverseDigits()
     Dim cells() As Range
     Dim raw As String
     Dim eventsWere As Boolean
+    Dim actionList() As Range
+    Dim actionCount As Long
+    Dim actionIndex As Long
+    Dim beforeGroups As String
 
     If TypeName(ActiveSheet) <> "Worksheet" Then Exit Sub
     Set ws = ActiveSheet
@@ -829,10 +835,13 @@ Public Sub ReverseDigits()
     If target.Cells.CountLarge > 500 Then Exit Sub
 
     RestoreTint
+    beforeGroups = JoinVisualState(target)
+    ActionCells target, actionList, actionCount
     count = 0
     ReDim texts(1 To 1)
     ReDim cells(1 To 1)
-    For Each cell In target.Cells
+    For actionIndex = 1 To actionCount
+        Set cell = actionList(actionIndex)
         If Not SkipMergeDuplicate(cell) Then
             raw = Trim$(CellDigits(cell))
             If AmnroModel.IsSignedNumberString(raw) Then
@@ -843,7 +852,7 @@ Public Sub ReverseDigits()
                 Set cells(count) = cell
             End If
         End If
-    Next cell
+    Next actionIndex
     If count = 0 Then Exit Sub
 
     eventsWere = Application.EnableEvents
@@ -856,6 +865,7 @@ Public Sub ReverseDigits()
             WriteSignedText cells(index), texts(count - index + 1)
         Next index
     End If
+    RestoreJoinVisualState ws, beforeGroups
     Application.EnableEvents = eventsWere
     ShowSelectionRoot ws, target
     ReturnFocusToSheet
@@ -907,6 +917,10 @@ Public Sub ToggleOppos()
     Dim cell As Range
     Dim raw As String
     Dim eventsWere As Boolean
+    Dim actionList() As Range
+    Dim actionCount As Long
+    Dim actionIndex As Long
+    Dim beforeGroups As String
 
     If TypeName(ActiveSheet) <> "Worksheet" Then Exit Sub
     Set ws = ActiveSheet
@@ -915,17 +929,21 @@ Public Sub ToggleOppos()
     If target.Cells.CountLarge > 500 Then Exit Sub
 
     RestoreTint
+    beforeGroups = JoinVisualState(target)
+    ActionCells target, actionList, actionCount
     eventsWere = Application.EnableEvents
     On Error GoTo Cleanup
     Application.EnableEvents = False
-    For Each cell In target.Cells
+    For actionIndex = 1 To actionCount
+        Set cell = actionList(actionIndex)
         If Not SkipMergeDuplicate(cell) Then
             raw = Trim$(CellDigits(cell))
             If AmnroModel.IsSignedNumberString(raw) Then
                 WriteSignedText cell, AmnroModel.OppositeDigitString(raw)
             End If
         End If
-    Next cell
+    Next actionIndex
+    RestoreJoinVisualState ws, beforeGroups
     Application.EnableEvents = eventsWere
     ShowSelectionRoot ws, target
     ReturnFocusToSheet
@@ -1036,6 +1054,9 @@ Private Sub CollectTokensJoined(ByVal scan As Range, ByRef tokens() As String, B
     Dim cellRows() As Long
     Dim cellCols() As Long
     Dim cellJoin() As Long
+    Dim expandedRows() As Long
+    Dim expandedCols() As Long
+    Dim expandedCount As Long
     Dim usable As Long
     Dim i As Long
     Dim hasJoins As Boolean
@@ -1044,6 +1065,11 @@ Private Sub CollectTokensJoined(ByVal scan As Range, ByRef tokens() As String, B
     Dim gStart() As Long
     Dim gEnd() As Long
     Dim gCount As Long
+    Dim localCount As Long
+    Dim localRows() As Long
+    Dim localStart() As Long
+    Dim localEnd() As Long
+    Dim localSigns() As Boolean
 
     count = 0
     ReDim tokens(1 To 1)
@@ -1056,7 +1082,6 @@ Private Sub CollectTokensJoined(ByVal scan As Range, ByRef tokens() As String, B
     ReDim cellTexts(1 To cellCount)
     ReDim cellRows(1 To cellCount)
     ReDim cellCols(1 To cellCount)
-    ReDim cellJoin(1 To cellCount)
     usable = 0
     For i = 1 To cellCount
         If Not SkipMergeDuplicate(cells(i)) Then
@@ -1064,15 +1089,128 @@ Private Sub CollectTokensJoined(ByVal scan As Range, ByRef tokens() As String, B
             cellTexts(usable) = CellDigits(cells(i))
             cellRows(usable) = cells(i).Row
             cellCols(usable) = cells(i).Column
-            If gCount > 0 Then
-                cellJoin(usable) = JoinGroupIdAt(gSheets, gRows, gStart, gEnd, gCount, cells(i).Worksheet.Name, cells(i).Row, cells(i).Column)
-                If cellJoin(usable) <> 0 Then hasJoins = True
-            End If
         End If
     Next i
     If usable < 1 Then Exit Sub
+    LocalJoinGroups scan, gSheets, gRows, gStart, gEnd, gCount, True, localRows, localStart, localEnd, localSigns, localCount
+    If localCount > 0 Then
+        AmnroModel.ExpandJoinedCoordinates cellRows, cellCols, usable, localRows, localStart, localEnd, localSigns, localCount, expandedRows, expandedCols, expandedCount
+        If CoordinatesDiffer(cellRows, cellCols, usable, expandedRows, expandedCols, expandedCount) Then
+            usable = expandedCount
+            ReDim cellTexts(1 To usable)
+            ReDim cellRows(1 To usable)
+            ReDim cellCols(1 To usable)
+            For i = 1 To usable
+                cellRows(i) = expandedRows(i)
+                cellCols(i) = expandedCols(i)
+                cellTexts(i) = CellDigits(scan.Worksheet.Cells(cellRows(i), cellCols(i)))
+            Next i
+        End If
+    End If
+
+    ReDim cellJoin(1 To usable)
+    If gCount > 0 Then
+        For i = 1 To usable
+            cellJoin(i) = JoinGroupIdAt(gSheets, gRows, gStart, gEnd, gCount, scan.Worksheet.Name, cellRows(i), cellCols(i))
+            If cellJoin(i) <> 0 Then hasJoins = True
+        Next i
+    End If
     AmnroModel.TokenizeCellsMarked cellTexts, cellRows, cellCols, cellJoin, hasJoins, usable, tokens, tokJoined, count
 End Sub
+
+Private Sub LocalJoinGroups(ByVal scan As Range, ByRef gSheets() As String, ByRef gRows() As Long, ByRef gStart() As Long, ByRef gEnd() As Long, ByVal gCount As Long, ByVal includeSign As Boolean, ByRef localRows() As Long, ByRef localStart() As Long, ByRef localEnd() As Long, ByRef localSigns() As Boolean, ByRef localCount As Long)
+    Dim g As Long
+    Dim signText As String
+    Dim ws As Worksheet
+
+    localCount = 0
+    ReDim localRows(1 To gCount + 1)
+    ReDim localStart(1 To gCount + 1)
+    ReDim localEnd(1 To gCount + 1)
+    ReDim localSigns(1 To gCount + 1)
+    Set ws = scan.Worksheet
+    If Not ws.Parent Is ThisWorkbook Then Exit Sub
+    If Not IsBoardSheet(ws) Then Exit Sub
+    For g = 1 To gCount
+        If StrComp(gSheets(g), ws.Name, vbTextCompare) = 0 Then
+            If JoinGroupIsValid(ws, gRows(g), gStart(g), gEnd(g)) Then
+                localCount = localCount + 1
+                localRows(localCount) = gRows(g)
+                localStart(localCount) = gStart(g)
+                localEnd(localCount) = gEnd(g)
+                If includeSign Then
+                    signText = Trim$(CellDigits(ws.Cells(gRows(g), gStart(g) - 1)))
+                    localSigns(localCount) = (signText = "+" Or signText = "-")
+                End If
+            End If
+        End If
+    Next g
+End Sub
+
+Private Function JoinGroupIsValid(ByVal ws As Worksheet, ByVal r As Long, ByVal c1 As Long, ByVal c2 As Long) As Boolean
+    Dim c As Long
+
+    If c2 <= c1 Then Exit Function
+    If r < FIRST_BOARD_ROW Or r > BoardMaxRow() Then Exit Function
+    If c1 < FIRST_DIGIT_COL Or c2 > BoardMaxCol() Then Exit Function
+    For c = c1 To c2
+        If Not IsSingleDigitCell(ws.Cells(r, c)) Then Exit Function
+    Next c
+    JoinGroupIsValid = True
+End Function
+
+Private Function CoordinatesDiffer(ByRef aRows() As Long, ByRef aCols() As Long, ByVal aCount As Long, ByRef bRows() As Long, ByRef bCols() As Long, ByVal bCount As Long) As Boolean
+    Dim i As Long
+
+    If aCount <> bCount Then
+        CoordinatesDiffer = True
+        Exit Function
+    End If
+    For i = 1 To aCount
+        If aRows(i) <> bRows(i) Or aCols(i) <> bCols(i) Then
+            CoordinatesDiffer = True
+            Exit Function
+        End If
+    Next i
+End Function
+
+' Return a range covering the selection plus every joined group it touches.
+' The visible worksheet selection itself is not changed.
+Private Function ExpandJoinedRange(ByVal scan As Range, ByVal includeSign As Boolean) As Range
+    Dim result As Range
+    Dim ws As Worksheet
+    Dim gSheets() As String
+    Dim gRows() As Long
+    Dim gStart() As Long
+    Dim gEnd() As Long
+    Dim gCount As Long
+    Dim localRows() As Long
+    Dim localStart() As Long
+    Dim localEnd() As Long
+    Dim localSigns() As Boolean
+    Dim localCount As Long
+    Dim g As Long
+    Dim c1 As Long
+    Dim block As Range
+
+    Set result = scan
+    If scan Is Nothing Then Exit Function
+    LoadJoinGroups gSheets, gRows, gStart, gEnd, gCount
+    If gCount > 0 Then
+        LocalJoinGroups scan, gSheets, gRows, gStart, gEnd, gCount, includeSign, localRows, localStart, localEnd, localSigns, localCount
+        Set ws = scan.Worksheet
+        For g = 1 To localCount
+            Set block = ws.Range(ws.Cells(localRows(g), localStart(g)), ws.Cells(localRows(g), localEnd(g)))
+            If Not Intersect(scan, block) Is Nothing Then
+                c1 = localStart(g)
+                If localSigns(g) Then c1 = c1 - 1
+                Set block = ws.Range(ws.Cells(localRows(g), c1), ws.Cells(localRows(g), localEnd(g)))
+                Set result = Union(result, block)
+            End If
+        Next g
+    End If
+    Set ExpandJoinedRange = result
+End Function
 
 Private Function SignedSumTokens(ByRef tokens() As String, ByVal count As Long, ByRef hasDecimal As Boolean, ByRef dblTotal As Double) As String
     Dim i As Long
@@ -3725,3 +3863,120 @@ Private Function GroupKept(ByVal s As String, ByVal r As Long, ByVal a As Long, 
         End If
     Next i
 End Function
+
+' Cells used by Reverse and Opposite: touched joined groups are included whole,
+' without adding the preceding sign (the sign stays in front of the number).
+' Selections that touch no joined group keep their original cells and order.
+Private Sub ActionCells(ByVal target As Range, ByRef outCells() As Range, ByRef outCount As Long)
+    Dim cells() As Range
+    Dim cellCount As Long
+    Dim i As Long
+    Dim j As Long
+    Dim gSheets() As String
+    Dim gRows() As Long
+    Dim gStart() As Long
+    Dim gEnd() As Long
+    Dim gCount As Long
+    Dim localRows() As Long
+    Dim localStart() As Long
+    Dim localEnd() As Long
+    Dim localSigns() As Boolean
+    Dim localCount As Long
+    Dim rows() As Long
+    Dim cols() As Long
+    Dim exRows() As Long
+    Dim exCols() As Long
+    Dim exCount As Long
+    Dim expanded As Boolean
+
+    outCount = 0
+    ReDim outCells(1 To 1)
+    If target Is Nothing Then Exit Sub
+    LoadJoinGroups gSheets, gRows, gStart, gEnd, gCount
+    If gCount > 0 Then
+        LocalJoinGroups target, gSheets, gRows, gStart, gEnd, gCount, False, localRows, localStart, localEnd, localSigns, localCount
+    End If
+
+    ' Preserve the original action behaviour when the selection touches no group.
+    expanded = JoinedActionApplies(target)
+    If Not expanded Then
+        Dim cell As Range
+        ReDim outCells(1 To CLng(target.Cells.CountLarge))
+        For Each cell In target.Cells
+            outCount = outCount + 1
+            Set outCells(outCount) = cell
+        Next cell
+        Exit Sub
+    End If
+
+    OrderedCells target, cells, cellCount
+    If cellCount < 1 Then Exit Sub
+    ReDim rows(1 To cellCount)
+    ReDim cols(1 To cellCount)
+    For i = 1 To cellCount
+        rows(i) = cells(i).Row
+        cols(i) = cells(i).Column
+    Next i
+    AmnroModel.ExpandJoinedCoordinates rows, cols, cellCount, localRows, localStart, localEnd, localSigns, localCount, exRows, exCols, exCount
+    If exCount < 1 Then Exit Sub
+    ReDim outCells(1 To exCount)
+    For j = 1 To exCount
+        Set outCells(j) = target.Worksheet.Cells(exRows(j), exCols(j))
+    Next j
+    outCount = exCount
+End Sub
+
+Private Function JoinedActionApplies(ByVal target As Range) As Boolean
+    JoinedActionApplies = (Len(JoinVisualState(target)) > 0)
+End Function
+
+' Record the joined groups touched by a target before a transforming action,
+' because the existing writers centre each cell they change.
+Private Function JoinVisualState(ByVal target As Range) As String
+    Dim gSheets() As String
+    Dim gRows() As Long
+    Dim gStart() As Long
+    Dim gEnd() As Long
+    Dim gCount As Long
+    Dim lr() As Long
+    Dim la() As Long
+    Dim lb() As Long
+    Dim ls() As Boolean
+    Dim n As Long
+    Dim g As Long
+    Dim result As String
+    Dim ws As Worksheet
+
+    If target Is Nothing Then Exit Function
+    LoadJoinGroups gSheets, gRows, gStart, gEnd, gCount
+    If gCount < 1 Then Exit Function
+    LocalJoinGroups target, gSheets, gRows, gStart, gEnd, gCount, False, lr, la, lb, ls, n
+    Set ws = target.Worksheet
+    For g = 1 To n
+        If Not Intersect(target, ws.Range(ws.Cells(lr(g), la(g)), ws.Cells(lr(g), lb(g)))) Is Nothing Then
+            result = result & CStr(lr(g)) & ":" & CStr(la(g)) & ":" & CStr(lb(g)) & ";"
+        End If
+    Next g
+    JoinVisualState = result
+End Function
+
+Private Sub RestoreJoinVisualState(ByVal ws As Worksheet, ByVal state As String)
+    Dim groups() As String
+    Dim parts() As String
+    Dim i As Long
+    Dim r As Long
+    Dim c1 As Long
+    Dim c2 As Long
+
+    If Len(state) = 0 Then Exit Sub
+    groups = Split(state, ";")
+    For i = LBound(groups) To UBound(groups)
+        If Len(groups(i)) > 0 Then
+            parts = Split(groups(i), ":")
+            r = CLng(parts(0))
+            c1 = CLng(parts(1))
+            c2 = CLng(parts(2))
+            If JoinGroupIsValid(ws, r, c1, c2) Then ApplyJoinVisual ws, r, c1, c2
+        End If
+    Next i
+End Sub

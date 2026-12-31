@@ -187,6 +187,25 @@ def join_align_for(pos: int, n: int) -> str:
     return "left"
 
 
+def expand_joined_coordinates(selected, groups):
+    """Reference model of AmnroModel.ExpandJoinedCoordinates.
+
+    groups: list of (row, start_col, end_col, has_preceding_sign).
+    """
+    touched = [
+        g for g in groups
+        if any(row == g[0] and g[1] <= col <= g[2] for row, col in selected)
+    ]
+    if not touched:
+        return list(selected)
+    out = set(selected)
+    for row, start, end, has_sign in touched:
+        if has_sign and start > 1:
+            out.add((row, start - 1))
+        out.update((row, col) for col in range(start, end + 1))
+    return sorted(out)
+
+
 def main() -> int:
     # 1. Core DRoot & negative-origin tests
     assert droot(0) == 0
@@ -285,6 +304,35 @@ def main() -> int:
     assert [join_align_for(i, 4) for i in (1, 2, 3, 4)] == ["right", "right", "left", "left"]
     assert join_align_for(1, 1) == "center"
     print("Join digits reference checks passed.")
+
+    # 9. Any digit of a joined group reads the whole group, once, plus its sign.
+    def selected_join_facts(chosen, preceding=""):
+        board = {
+            (3, 4): (preceding, 0), (3, 5): ("2", 1), (3, 6): ("4", 1),
+            (3, 8): ("8", 0),
+            (4, 3): ("0", 2), (4, 4): ("7", 2), (4, 5): ("1", 2),
+        }
+        groups = [(3, 5, 6, preceding in ("+", "-")), (4, 3, 5, False)]
+        coords = expand_joined_coordinates(chosen, groups)
+        tokens = tokenize_cells(
+            [(board[c][0], c[0], c[1]) for c in coords],
+            [board[c][1] for c in coords],
+        )
+        return joined_number_text(tokens), sum(int(t) for t, _ in tokens)
+
+    assert selected_join_facts([(3, 5)]) == ("24 (joined)", 24)
+    assert selected_join_facts([(3, 6)]) == ("24 (joined)", 24)
+    assert selected_join_facts([(3, 6), (3, 5)]) == ("24 (joined)", 24)
+    for col in (3, 4, 5):
+        assert selected_join_facts([(4, col)]) == ("071 (joined)", 71)
+    assert selected_join_facts([(4, 5), (3, 6), (4, 4), (3, 8), (3, 5)]) == ("24 (joined) 8 071 (joined)", 103)
+    assert selected_join_facts([(3, 6)], "-") == ("-24 (joined)", -24)
+    assert droot_signed_text(-24) == "+3 (from -24)"
+    assert selected_join_facts([(3, 4), (3, 5), (3, 6)], "-") == ("-24 (joined)", -24)
+    assert selected_join_facts([(3, 5)], "+") == ("+24 (joined)", 24)
+    assert selected_join_facts([(3, 6)], "9") == ("24 (joined)", 24)
+    assert selected_join_facts([(3, 8)], "-") == ("8", 8)
+    print("Joined partial-selection reference checks passed.")
 
     print("ALL REFERENCE CHECKS PASSED.")
     return 0

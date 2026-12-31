@@ -1,11 +1,12 @@
 # amnro
 
-A digital-root arithmetic board for Excel. Each digit lives in its own square, and
-anything you select is broken down into its number, sum, digital root, opposite
-(nines-complement) pairs, Gauss pairings and letter values.
+A digital-root arithmetic display board and math-model toolkit for Excel. Each digit lives
+in its own square, and anything you select is broken down into its number, unsigned digit
+sum, signed sum, digital root (with negative origin preserved), opposite (nines-complement)
+pairs, Gauss pairings, and editable alphabet letter values.
 
 - **Workbook:** `amnro.xlsm`
-- **Sheets:** `Menu`, `Add`, `Subtract`, `Multiply`, `Divide` (plus a hidden `_IntelliSense_` sheet)
+- **Sheets:** `Menu`, `Board 1`, `Board 2`, `Board 3`, `Board 4`, `Alphabets` (plus a very hidden `_IntelliSense_` sheet)
 - **Platform:** Windows desktop Excel (64-bit or 32-bit)
 
 ---
@@ -20,8 +21,11 @@ anything you select is broken down into its number, sum, digital root, opposite
    location* and point it at the folder holding `amnro.xlsm`. Tick *Subfolders* if you
    keep add-ins below it. A trusted location stops the macro and add-in prompts each time.
 4. **Formula autocomplete (optional, recommended).** The workbook fills in argument help
-   for its own formulas (`AddSteps`, `TimesSteps`). That help is drawn by the free
-   Excel-DNA IntelliSense add-in:
+   for all of its worksheet UDFs (`AddSteps`, `TimesSteps`, `DRoot`, `DRootSigned`,
+   `DRootSignedText`, `Opposite`, `ReduceFrontKeepOnes`, `DoublingSeq`, `HalvingSeq`,
+   `CheckTriadBalance`, `Reset90`, `StepBy9Family`, `DecimalLoop`, `MidyCheck`,
+   `WordValue`, and the invariant checks). That help is drawn by the free Excel-DNA
+   IntelliSense add-in:
    - The 64-bit file `ExcelDna.IntelliSense64.xll` is included. Use the 32-bit build
      instead (from https://github.com/Excel-DNA/IntelliSense/releases) if your Excel is 32-bit.
    - Put the matching `.xll` in this folder. On open the workbook registers it, so it
@@ -30,32 +34,45 @@ anything you select is broken down into its number, sum, digital root, opposite
      `amnro.intellisense.xml`, which sits next to the workbook.
 5. **Reopen the workbook once** after adding the add-in so the hints are registered.
 
-If your Excel bitness and the `.xll` bitness do not match, the add-in can appear ticked
-in the Add-ins dialog yet never actually load. Match the file to the Excel build.
-
 ---
 
-## Getting started
+## Display boards and Menu
 
-The four operation sheets (`Add`, `Subtract`, `Multiply`, `Divide`) each hold a 30 x 30
-grid of digit squares.
+The four boards (`Board 1` through `Board 4`) are generic 30 x 30 display boards
+(`C3:AF32` plus operator column `B`) for formulas and digit experiments — they are not
+dedicated to specific operations.
+
+On `Menu`, clicking `BOARD 1`..`BOARD 4` jumps to `C3` of that board, and clicking
+`ALPHABETS` jumps to the editable `AlphabetTable` on `Alphabets`.
 
 - **Type a digit** into any square to fill it.
 - **`###`** fills the row to the right with digit squares.
 - A single digit stays in its cell. A multi-digit number is drawn as one outlined block.
-- A decimal point or a leading `+`/`-` takes its own cell.
+- **Signs and decimals:** A leading `+`/`-` or a decimal point `.` can take its own cell
+  (`- 1 2` reads as `-12`, `1 . 5` reads as `1.5`), or sit inside a cell. Leading zeros
+  such as `02` are preserved.
+- **Bounds & overwrite protection:** Expand, Steps, and Rotate check the 30 x 30 board
+  bounds (`C3:AF32`) and ask before overwriting occupied cells.
 - **Delete** or **Backspace** clears the selected squares.
 
 ### Facts
 
 Select any set of digit squares and the facts are computed for the selection:
 
-- **number** - the selected digits read by row, then column
-- **sum** - the running total, with reduction steps when the sum exceeds 9
-- **root** - the digital root
-- **oppos** - the nines-complement pair of each digit (`0=9`, `1=8`, `2=7`, ...)
+- **number** - the tokenized numbers read by row, then column (preserving signs, decimals,
+  leading zeros, and 30-digit integers)
+- **sum** - unsigned digit sum (with reduction steps when > 9), plus signed sum when
+  negative or multi-digit tokens are present
+- **root** - the digital root on the 9-wheel. When a signed sum is negative, its root
+  wraps onto the 9-wheel while keeping its negative origin visible:
+  - `-6` displays as `+3 (from -6)`
+  - `-1` displays as `+8 (from -1)`
+  - `0` stays `0`
+- **oppos** - the nines-complement pair of each digit (`0=9`, `1=8`, `2=7`, `3=6`, `4=5`)
 - **gauss** - outside-in pairing (`1234` -> `1+4=5, 2+3=5`)
-- **letters** - the matching English / Greek / Hebrew letters
+- **letters** - matching English / Greek / Hebrew letters from the `Alphabets` table.
+  **Digit `0` shows the same letters as `9`** (`0` is part of `9`, `0 + 9 = 9`).
+  The overlay caps at 8 columns for screen fit; **Copy > Letters** copies all selected tokens.
 
 The facts show on the **status bar** by default. Turn the floating **Facts overlay** on
 or off with **Ctrl+Shift+F** or the **Facts** item on the right-click menu.
@@ -64,107 +81,40 @@ or off with **Ctrl+Shift+F** or the **Facts** item on the right-click menu.
 
 ## Actions
 
-Everything is on the right-click **Arithmetic** menu (right-click any cell). The same
-commands appear as buttons on the **Actions** window, opened from the popup's *Actions*
-button when the Facts overlay is visible.
+Everything is on the right-click **Arithmetic** menu (right-click any cell) and on the
+**Actions** window.
 
 | Action | What it does |
 | --- | --- |
 | **Facts  Ctrl+Shift+F** | Show or hide the floating facts overlay |
-| **Invert +/-** | Flip the sign of the selected numbers |
-| **Opposite** | Apply the nines-complement |
+| **Invert +/-** | Flip the sign of selected numbers and standalone `+`/`-` sign cells |
+| **Opposite** | Apply the nines-complement (preserving leading zeros and large integers) |
 | **Reverse** | Reverse the digits of the selected signed number(s) in place |
-| **Rotate** | Transpose the run around the selected cell (horizontal <-> vertical) |
+| **Rotate** | Transpose the run around the selected cell (preserves live formulas and checks bounds/overwrite first) |
 | **Add x** | Repeated addition (opens the Steps window) |
 | **Times** | Step-by-step multiplication (opens the Steps window) |
 | **Clear** | Empty the selected squares |
 | **Drop digit** | Remove every selected cell equal to a chosen digit, keeping the rest |
-| **Copy > Number / Sum / Gauss / Letters / All** | Copy the matching fact |
-| **Colors** | Toggle the per-digit colour scheme on the whole workbook |
+| **Copy > Number / Sum / Gauss / Letters / All** | Copy the matching fact (Copy > Letters has no 8-value cap) |
+| **Colors** | Toggle per-digit conditional formatting on `Board 1`..`Board 4` (`C3:AF32`) |
 | **Root tint** | Colour the selection by its digital root |
-| **Letter tint** | Show each cell's own letter and colour it by that digit |
+| **Letter tint** | Display each cell's letter via custom number format without overwriting digits or formulas |
 | **Letter level** | Cycle the letter tint level (1, 2, 3) |
-
-### Steps window (Add x / Times)
-
-- **Add x** asks for **Number**, **Add** and **Times**.
-- **Times** asks for **Number** and **Times**.
-- **Times** runs from 1 to 99.
-- The results are written starting in the cell you selected, each step as its own digits.
-- **Pad** pads single digits (`2` -> `02`). **Gap** leaves one blank cell between steps.
-- **Across / Down** chooses the direction. **Across** is the default; **Down** writes one number
-  per row.
-- **Rows / Digits** applies to Down: **Rows** keeps a number's digits side by side, one number
-  per row; **Digits** puts each digit on its own line.
-- A live preview and the equivalent formula are shown as you type.
-
-### Drop digit
-
-Select many cells, choose **Drop digit**, then click a digit `0`-`9`. Every selected cell
-equal to that digit is removed from the selection; the rest stays selected so the sum and
-root update to show the difference. Reading order stays row-by-row.
 
 ### Root tint and Letter tint
 
-- **Root tint** colours the whole selection with the colour of the selection's digital
-  root. Moving the selection restores the previous cells.
-- **Letter tint** shows **each cell's own letter**, chosen by its value and the current
-  level, and colours each cell by its own digit. Turning it off puts the digits back.
+- **Letter tint is non-destructive:** it renders each cell's letter using a custom Excel
+  number format, leaving the underlying digit or formula untouched.
+- Tint automatically restores before cell-changing actions, before saving
+  (`Workbook_BeforeSave`), and before closing (`Workbook_BeforeClose`). User-edited cells
+  are dropped from the tint snapshot automatically.
+- **Digit `0` maps to `9`'s letters** (e.g., English level 1: `I`, level 2: `R`).
 
-**Letter level** picks how the letter is derived. The alphabet is numbered `A=1 .. Z=26`,
-and each `9` behaves like a `0`, so the level selects which letter of the root's group is
-used. For a cell value `v`, the letter index is `v + 9 x (level - 1)`:
+### Digit colours
 
-| Value | Level 1 | Level 2 | Level 3 |
-| --- | --- | --- | --- |
-| 1 | A | J | S |
-| 2 | B | K | T |
-| 8 | H | Q | Z |
-| 9 | I | R | (past Z, none) |
-
-So two cells `1` and `2` read `AB` at level 1, `JK` at level 2 and `ST` at level 3.
-Letter index `19` is `S` at level 3, which is the "`100`" case: `9 + 9 + 1`.
-
----
-
-## Formulas
-
-Two worksheet formulas spill the same sequences the Steps window writes:
-
-```
-=AddSteps(Start, Add, Times, [Gap], [Pad], [Down], [Split])
-=TimesSteps(Number, Times, [Gap], [Pad], [Down], [Split])
-```
-
-| Argument | Meaning |
-| --- | --- |
-| `Start` / `Number` | the first value |
-| `Add` | the amount added each step (Add x only) |
-| `Times` | how many totals. Counts the first number as one of them |
-| `Gap` | `TRUE` leaves a blank cell between values |
-| `Pad` | `TRUE` returns padded text such as `01`. Omit for plain numbers |
-| `Down` | `TRUE` spills down a column instead of across a row |
-| `Split` | `TRUE` puts each digit, and a decimal point, in its own cell |
-
-`Gap`, `Pad`, `Down` and `Split` all default to `FALSE`, so `=AddSteps(1,9,10)` spills
-plain numbers.
-
-```
-=AddSteps(1,9,10)                         ->  1  10  19  28  37  46  55  64  73  82
-=AddSteps(3,9,11)                         ->  3  12  21  ...  93
-=TimesSteps(8,9)                          ->  8  16  24  ...  72
-=AddSteps(2,9,10,FALSE,TRUE)              ->  02 11 20 29 38 47 56 65 74 83
-=TimesSteps(8,9,FALSE,FALSE,FALSE,TRUE)   ->  8 1 6 2 4 3 2 4 0 ... (each digit)
-```
-
-A formula is a live formula, so a single-digit result can be padded with a cell number
-format; type the formula and press **Enter**.
-
----
-
-## Digit colours
-
-`Colors` toggles a colour scheme where each digit gets a background and text colour:
+`Colors` toggles Excel **Conditional Formatting** rules on `C3:AF32` across `Board 1`..`Board 4`
+only. Turning colors off removes the conditional formatting rules without overwriting any
+cell fill colors.
 
 | Digit | Background | Text |
 | --- | --- | --- |
@@ -179,23 +129,76 @@ format; type the formula and press **Enter**.
 | 4 | green | grey |
 | 5 | grey | green |
 
-Opposite digits share a pair: 0-9, 1-8, 2-7, 3-6, 4-5.
+---
+
+## Editable `Alphabets` table
+
+The `Alphabets` sheet holds an Excel Table named `AlphabetTable` with columns:
+`Script`, `Ordinal`, `Letter`, `Root`, `StandardValue`, `Card`.
+
+It comes pre-populated with:
+- **Greek** (24 Ionic letters, ordinal 1–24, plus traditional isopsephy `StandardValue`)
+- **English** (26 letters, ordinal 1–26)
+- **Hebrew** (22 letters, ordinal 1–22, plus standard gematria `StandardValue`)
+
+Add rows for extra scripts, value systems, or tarot card correspondences and `WordValue` /
+letter lookups pick them up automatically.
 
 ---
 
-## Notes
+## Worksheet Formulas (UDFs)
 
-- Formula results are cached by Excel. Values written by a formula recalculate the next
-  time the workbook is opened in Excel.
-- The workbook uses the right-click menu and the **Ctrl+Shift+F** hotkey rather than a
-  ribbon, because a ribbon needs the workbook's custom UI which this tooling cannot write.
+### Sequence formulas
+
+```
+=AddSteps(Start, Add, Times, [Gap], [Pad], [Down], [Split])
+=TimesSteps(Number, Times, [Gap], [Pad], [Down], [Split])
+```
+
+- `Times` supports **1 to 1000** terms (covering 3-digit step-by-9 families with 111 terms).
+- Values support up to 15 exact digits (`±999,999,999,999,999`). Non-integer inputs return `#VALUE!`.
+- The Steps window's equivalent formula always emits all arguments (`Gap`, `Pad`, `Down`, `Split`).
+
+### Math-model UDFs (`AmnroModel`)
+
+| Formula | What it returns |
+| --- | --- |
+| `=DRoot(n)` | Digital root (`0->0`, else `1+MOD(|n|-1,9)`); accepts integers or 30-digit strings |
+| `=DRootSigned(n)` | Signed root wrapped onto the 9-wheel (`-6->3`, `-1->8`, `-9->9`, `0->0`) |
+| `=DRootSignedText(n)` | Annotated signed root (`-6` -> `"+3 (from -6)"`) |
+| `=Opposite(d)` | Nines-complement (`9-d` for a single digit; digit string preserves leading zeros) |
+| `=ReduceFrontKeepOnes(n)` | Reduces digits before the ones place and keeps the ones digit (`159->69`) |
+| `=DoublingSeq(StartVal, Count, [RootsOnly])` | Spills doubling sequence (default roots `1,2,4,8,7,5`) |
+| `=HalvingSeq(StartVal, Count)` | Spills mod-9 halving root sequence (`1,5,7,8,4,2`) |
+| `=CheckTriadBalance(SeqText)` | Checks the triad/balance law across every 4-digit window |
+| `=Reset90(n)` | Applies the 90-reset when tens pass 9 (`103->13`, `91->91`) |
+| `=StepBy9Family(Residue, Digits)` | Spills padded step-by-9 family (`1..9`, width `1..4`) |
+| `=DecimalLoop(Denom, [Numer])` | Repeating decimal cycle, period, and Midy complement check |
+| `=MidyCheck(LoopDigits)` | `TRUE` if even-length cycle halves sum to all `9`s |
+| `=WordValue(Text, [Script], [Mode])` | Sums letter values from `AlphabetTable` (default `"Greek"`, `"ordinal"`; also `"standard"`, `"root"`) |
+| `=CheckDigitOppositeInvariant()` | Verifies `d + Opposite(d) = 9` and double-Opposite for `0..9` |
+| `=CheckDoubleReverseInvariant(Text)` | Verifies double-Reverse restores the original digit string |
+| `=CheckStepBy9Count(Digits)` | Verifies `StepBy9Family(1, Digits)` has `(10^Digits - 1)/9` terms |
+
+---
+
+## Development, exports, and tests
+
+- `amnro.xlsm` is the source of truth for VBA (edited via XLIDE / `xlide-mcp`; see `AGENTS.md`).
+- `vba-export/` contains plain-text exports of all VBA modules plus `alphabets.csv` for readable git diffs:
+  - Regenerate: `uv run --with xlide-mcp --with openpyxl python3 scripts/export_vba.py`
+  - Verify sync: `uv run --with xlide-mcp --with openpyxl python3 scripts/export_vba.py --check`
+- **VBA unit tests:** `AmnroTests` contains `@xlide-test` procedures (run in Windows Excel via XLIDE Unit Tests or the `RunAllAmnroTests` macro).
+- **Python reference suite:** `python3 tests/reference.py` recomputes the math-model functions and verifies `vba-export/alphabets.csv`.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `amnro.xlsm` | the workbook, with all the VBA inside it |
+| `amnro.xlsm` | the workbook, with all VBA, boards, and `Alphabets` table inside it |
 | `ExcelDna.IntelliSense64.xll` | 64-bit formula autocomplete add-in (optional) |
 | `amnro.intellisense.xml` | formula argument help read by the add-in |
-| `AGENTS.md` | instructions for AI agents editing this workbook |
-| `kilo.json` | agent tool configuration (not committed) |
+| `AGENTS.md` | instructions for AI agents editing this workbook via XLIDE / `xlide-mcp` |
+| `scripts/export_vba.py` | exports VBA modules and `Alphabets` CSV to `vba-export/` and verifies sync |
+| `vba-export/` | git-friendly text export of VBA modules and `alphabets.csv` |
+| `tests/reference.py` | Python reference test suite for the math model and alphabet table |
